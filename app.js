@@ -3,7 +3,7 @@ import {attachArtworkGestures} from './gestures.mjs';
 import {makeIndex,recommendBatch,artistQuery,isUkiyoeQuery} from './recommendation.mjs';
 import {pruneViews,rememberView,freshCount,visibleArtwork} from './view-history.mjs';
 import {HOSTED,museumArtists,museumPage,hostedCandidates} from './hosting-catalog.mjs';
-import {accountSession} from './account.mjs';
+import {accountSession} from './account.mjs?v=15';
 import {captureView,restoreScroll,artistBackLabel,animateTop} from './navigation.mjs';
 const el=id=>document.getElementById(id),feed=el('feed'),status=el('status'),more=el('more'),main=el('scroll-area'),pull=el('pull');
 function loadLocal(key,fallback){try{return JSON.parse(localStorage.getItem(key))??fallback;}catch{return fallback;}}
@@ -37,10 +37,46 @@ function updateFollows(){for(const b of document.querySelectorAll('.follow')){co
 function like(art,item,force=false){if(accountPhase==='loading'||accountPhase==='error')return;const was=Boolean(liked[art.id]);if(was&&!force)delete liked[art.id];else liked[art.id]=art;if(accountPhase==='signed-in'){if(was!==Boolean(liked[art.id]))account.setLike(art,Boolean(liked[art.id])).catch(accountError);}else{guestLikes=liked;writeLocal('yohaku:likes:v1',liked);}if(!was&&liked[art.id])requestPriority(art.id);updateLikes();el('announce').textContent=liked[art.id]?'좋아요 표시됨':'좋아요 취소됨';if(liked[art.id]&&item){const f=item.querySelector('.heart-flash');f.classList.remove('show');void f.offsetWidth;f.classList.add('show');}if(tab==='collection'&&!liked[art.id])renderCollection();}
 function toggleFollow(art){if(accountPhase==='loading'||accountPhase==='error')return;const key=artistKey(art.artist);if(!key)return;if(followed[key])delete followed[key];else followed[key]={name:art.artist,art};if(accountPhase==='signed-in')account.setFollow(art.artist,Boolean(followed[key])).catch(accountError);else{guestFollows=followed;writeLocal('yohaku:artists:v1',followed);}updateFollows();el('announce').textContent=followed[key]?art.artist+' 팔로우':'팔로우 취소';if(tab==='artists'&&!searchQuery)renderArtists();}
 function detail(art){const d=el('detail-content');d.replaceChildren();const img=node('img');img.src=art.image;img.alt=art.title;d.append(img,node('h2',art.title),node('p',[art.artist,art.date].filter(Boolean).join(' · ')),node('p',art.museum+' · CC0'));const a=node('a','미술관 원본 정보 보기');a.href=art.source;a.target='_blank';a.rel='noopener noreferrer';d.append(a);el('detail').showModal();}
-function card(art){const item=el('art-template').content.firstElementChild.cloneNode(true),img=item.querySelector('.painting'),amb=item.querySelector('.ambient-image'),surface=item.querySelector('.art-image');item.dataset.id=art.id;img.addEventListener('load',scheduleView,{once:true});img.src=art.image;img.alt=art.title+' — '+art.artist;amb.src=art.image;surface.setAttribute('aria-label',art.title+' — 두 번 눌러 좋아요, 두 손가락으로 확대');img.addEventListener('error',()=>{img.style.visibility='hidden';amb.style.visibility='hidden';item.querySelector('.image-error').hidden=false;},{once:true});attachArtworkGestures(surface,img,item.querySelector('.zoom-reset'),()=>like(art,item,true));
- item.querySelector('h2').textContent=art.title;item.querySelector('.caption-title').addEventListener('click',()=>detail(art));const artist=item.querySelector('.artist-name');artist.textContent=art.artist;artist.disabled=!artistKey(art.artist);artist.addEventListener('click',()=>openArtist(art.artist));item.querySelector('.art-date').textContent=art.date?' · '+art.date:'';
+function card(art,{large=false}={}){const item=el('art-template').content.firstElementChild.cloneNode(true),img=item.querySelector('.painting'),amb=item.querySelector('.ambient-image'),surface=item.querySelector('.art-image');item.dataset.id=art.id;img.addEventListener('load',scheduleView,{once:true});img.src=art.image;img.alt=art.title+' — '+art.artist;amb.src=art.image;const grid=!large&&['artist','collection'].includes(tab);surface.setAttribute('aria-label',art.title+(grid?' — 크게 보기':' — 두 번 눌러 좋아요, 두 손가락으로 확대'));img.addEventListener('error',()=>{img.style.visibility='hidden';amb.style.visibility='hidden';item.querySelector('.image-error').hidden=false;},{once:true});if(grid)surface.addEventListener('click',()=>openViewer(art.id));else attachArtworkGestures(surface,img,item.querySelector('.zoom-reset'),()=>like(art,item,true));
+ item.querySelector('h2').textContent=art.title;item.querySelector('.caption-title').addEventListener('click',()=>detail(art));const artist=item.querySelector('.artist-name');artist.textContent=art.artist;artist.disabled=!artistKey(art.artist);artist.addEventListener('click',()=>{if(large&&viewer.open)closeViewer(()=>openArtist(art.artist));else openArtist(art.artist);});item.querySelector('.art-date').textContent=art.date?' · '+art.date:'';
  const f=item.querySelector('.follow'),key=artistKey(art.artist);f.hidden=!key;f.dataset.artist=key;f.dataset.name=art.artist;f.setAttribute('aria-pressed',String(Boolean(followed[key])));f.setAttribute('aria-label',art.artist+(followed[key]?' 팔로우 취소':' 팔로우'));f.textContent=followed[key]?'팔로잉':'＋ 팔로우';f.addEventListener('click',()=>toggleFollow(art));
  const b=item.querySelector('.like');b.dataset.id=art.id;b.setAttribute('aria-pressed',String(Boolean(liked[art.id])));b.setAttribute('aria-label',liked[art.id]?'좋아요 취소':'좋아요');b.addEventListener('click',()=>like(art,item));return item;}
+const viewer=el('gallery-viewer'),viewerScroll=el('viewer-scroll'),viewerFeed=el('viewer-feed'),viewerCount=el('viewer-count');
+let viewerSource=null,viewerAfterClose=null,viewerClosing=false;
+new ResizeObserver(()=>viewer.style.setProperty('--viewer-height',viewerScroll.clientHeight+'px')).observe(viewerScroll);
+function viewerArts(){return [...feed.querySelectorAll('.card[data-id]')].map(c=>liked[c.dataset.id]||known.get(c.dataset.id)).filter(Boolean);}
+function appendViewerCards(){
+ if(!viewer.open||tab!==viewerSource)return;
+ const ids=new Set([...viewerFeed.children].map(x=>x.dataset.id));
+ for(const a of viewerArts())if(!ids.has(a.id)){viewerFeed.append(card(a,{large:true}));ids.add(a.id);}
+ updateViewerCount();
+}
+function updateViewerCount(){
+ const cards=[...viewerFeed.children],y=viewerScroll.getBoundingClientRect().top;let index=0,best=Infinity;
+ for(let i=0;i<cards.length;i++){const d=Math.abs(cards[i].getBoundingClientRect().top-y);if(d<best){best=d;index=i;}}
+ viewerCount.textContent=cards.length?(index+1)+' / '+cards.length:'';
+}
+function openViewer(id,fromHistory=false){
+ if(!['artist','collection'].includes(tab)||viewer.open)return;
+ const arts=viewerArts(),index=arts.findIndex(x=>x.id===String(id));if(index<0)return;
+ viewerSource=tab;viewerAfterClose=null;viewerClosing=false;viewerFeed.replaceChildren(...arts.map(a=>card(a,{large:true})));
+ if(!fromHistory)history.pushState({...history.state,yohakuViewer:String(id)},'');
+ viewer.showModal();viewer.style.setProperty('--viewer-height',viewerScroll.clientHeight+'px');
+ const align=()=>{const selected=viewerFeed.children[index];if(selected){viewerScroll.scrollTop=selected.offsetTop;updateViewerCount();}};
+ align();requestAnimationFrame(align);
+}
+function finishViewerClose(){
+ const after=viewerAfterClose;viewerAfterClose=null;viewerClosing=false;viewerSource=null;
+ if(viewer.open)viewer.close();viewerFeed.replaceChildren();updateLikes();updateFollows();if(after)after();
+}
+function closeViewer(after=null){
+ if(!viewer.open||viewerClosing)return;viewerAfterClose=after;viewerClosing=true;
+ if(history.state?.yohakuViewer)history.back();else finishViewerClose();
+}
+el('viewer-back').addEventListener('click',()=>closeViewer());
+viewer.addEventListener('cancel',e=>{e.preventDefault();closeViewer();});
+let viewerTick=false;viewerScroll.addEventListener('scroll',()=>{if(viewerTick)return;viewerTick=true;requestAnimationFrame(()=>{viewerTick=false;updateViewerCount();if(viewer.open&&viewerSource==='artist'&&viewerScroll.scrollHeight-viewerScroll.scrollTop-viewerScroll.clientHeight<2*viewerScroll.clientHeight)loadArtist();});},{passive:true});
+viewer.addEventListener('keydown',e=>{if(e.altKey||e.ctrlKey||e.metaKey||el('detail').open)return;if(['ArrowDown','PageDown','ArrowUp','PageUp'].includes(e.key)){e.preventDefault();viewerScroll.scrollBy({top:(e.key==='ArrowDown'||e.key==='PageDown'?1:-1)*viewerScroll.clientHeight,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});}});
 function renderCollection(){feed.replaceChildren();status.textContent='';more.hidden=true;const arts=Object.values(liked).reverse();if(!arts.length)feed.append(node('div','좋아요 한 작품이 여기에 모여요.','empty'));else for(const a of arts)feed.append(card(a));}
 function artistRow(entry){
  const name=entry.name,key=artistKey(name),row=node('div',null,'artist-row'),button=node('button',null,'artist-open'),text=node('span',name);
@@ -81,7 +117,7 @@ function restoreArtistOrigin(){
  restoreScroll(main,feed,saved,()=>{restoringView=false;scheduleView();if(tab==='discover'&&interrupted){status.textContent='';loadMore();}});
 }
 function artistBack(){if(history.state?.yohakuArtist)history.back();else restoreArtistOrigin();}
-window.addEventListener('popstate',e=>{if(e.state?.yohakuArtist&&e.state.name){if(tab!=='artist')openArtist(e.state.name,true);}else if(tab==='artist'&&artistReturn)restoreArtistOrigin();});
+window.addEventListener('popstate',e=>{if(viewer.open&&!e.state?.yohakuViewer){finishViewerClose();return;}if(e.state?.yohakuViewer&&!viewer.open){openViewer(e.state.yohakuViewer,true);return;}if(e.state?.yohakuArtist&&e.state.name){if(tab!=='artist')openArtist(e.state.name,true);}else if(tab==='artist'&&artistReturn)restoreArtistOrigin();});
 async function openArtist(name,fromHistory=false){
  recordVisible();if(!artistKey(name)||refreshing||tab==='artist'&&artistKey(activeArtist?.name)===artistKey(name))return;
  if(tab!=='artist'){
@@ -90,7 +126,7 @@ async function openArtist(name,fromHistory=false){
    if(!fromHistory)history.pushState({yohakuArtist:true,name},'');
  }else if(history.state?.yohakuArtist)history.replaceState({yohakuArtist:true,name},'');
  searchController?.abort();clearTimeout(searchTimer);state?.controller.abort();const token=++artistGeneration;selectTab('artist');activeArtist={name,skip:0,total:Infinity,seen:new Set(),loading:false,done:false,token};feed.replaceChildren();status.textContent='';more.hidden=true;main.scrollTop=0;const bar=node('div',null,'artist-bar'),back=node('button',artistBackLabel(artistReturn?.tab),'artist-back'),h=node('h2',name);back.addEventListener('click',artistBack);const f=node('button',followed[artistKey(name)]?'팔로잉':'＋ 팔로우','follow');f.dataset.artist=artistKey(name);f.dataset.name=name;f.setAttribute('aria-pressed',String(Boolean(followed[artistKey(name)])));f.addEventListener('click',()=>toggleFollow([...known.values()].find(a=>artistKey(a.artist)===artistKey(name))||{artist:name}));bar.append(back,h,f);feed.append(bar);const candidates=[...known.values(),...Object.values(liked),...Object.values(followed).map(x=>x.art)].filter(a=>a?.id&&a?.image&&artistKey(a.artist)===artistKey(name));for(const a of unique(candidates,activeArtist.seen))feed.append(card(a));await loadArtist();}
-async function loadArtist(){const s=activeArtist;if(tab!=='artist'||!s||s.loading||s.done)return;s.loading=true;more.hidden=true;status.textContent='작품을 가져오는 중…';try{const j=await requestPage(s.skip,undefined,s.name);if(tab!=='artist'||s.token!==artistGeneration)return;s.total=Number(j.info?.total)||0;s.skip+=PAGE;const arts=remember(j.arts.filter(a=>artistKey(a.artist)===artistKey(s.name)));for(const a of unique(arts,s.seen))feed.append(card(a));s.done=s.skip>=s.total;status.textContent=s.seen.size===0?'이 작가의 공개 작품을 찾을 수 없어요.':'';more.hidden=s.done;}catch{if(tab==='artist'&&s.token===artistGeneration){status.textContent='미술관 연결이 불안정해요. 현재 확보한 작품만 표시하고 있어요.';more.hidden=false;}}finally{s.loading=false;}}
+async function loadArtist(){const s=activeArtist;if(tab!=='artist'||!s||s.loading||s.done)return;s.loading=true;more.hidden=true;status.textContent='작품을 가져오는 중…';try{const j=await requestPage(s.skip,undefined,s.name);if(tab!=='artist'||s.token!==artistGeneration)return;s.total=Number(j.info?.total)||0;s.skip+=PAGE;const arts=remember(j.arts.filter(a=>artistKey(a.artist)===artistKey(s.name)));for(const a of unique(arts,s.seen))feed.append(card(a));s.done=s.skip>=s.total;status.textContent=s.seen.size===0?'이 작가의 공개 작품을 찾을 수 없어요.':'';more.hidden=s.done;appendViewerCards();}catch{if(tab==='artist'&&s.token===artistGeneration){status.textContent='미술관 연결이 불안정해요. 현재 확보한 작품만 표시하고 있어요.';more.hidden=false;}}finally{s.loading=false;}}
 async function requestPage(skip,signal,artist,kind){if(HOSTED)return museumPage(skip,PAGE,artist,{kind,signal});const u=new URL('/api/paintings',location.origin);u.searchParams.set('skip',skip);u.searchParams.set('limit',PAGE);if(artist)u.searchParams.set('artist',artist);if(kind)u.searchParams.set('kind',kind);const r=await fetch(u,{signal});if(!r.ok)throw Error('museum unavailable');const j=await r.json();if(!Array.isArray(j.data))throw Error('invalid response');return {info:j.info,arts:j.data.map(normalize).filter(Boolean)};}
 function pageOffsets(){return shuffle([...Array.from({length:Math.ceil(total/PAGE)},(_,i)=>({skip:i*PAGE,kind:'painting'})),...Array.from({length:Math.ceil(printTotal/PAGE)},(_,i)=>({skip:i*PAGE,kind:'woodblock'}))]);}
 async function loadMore(){if(refreshing||restoringView||tab!=='discover'||!state||state.loading)return;const s=state,g=generation;s.loading=true;more.hidden=true;status.textContent='';const views=currentViews();try{if(freshCount(s.pool,views)<BATCH&&s.cloud&&(s.cloudTries||0)<8){s.cloudTries=(s.cloudTries||0)+1;await refreshIndex(g,true);}if(freshCount(s.pool,views)<BATCH&&!s.failed&&s.offsets.length){if(!s.pool.length)status.textContent='그림을 가져오는 중…';for(let attempts=0;freshCount(s.pool,views)<BATCH&&s.offsets.length&&attempts<3;attempts++){const page=s.offsets.shift();const j=await requestPage(page.skip,s.controller.signal,undefined,page.kind);if(g!==generation||tab!=='discover')return;if(page.kind==='woodblock')printTotal=Number(j.info?.total)||printTotal;else total=Number(j.info?.total)||total;s.pool.push(...unique(shuffle(remember(j.arts)),s.seen));}}}catch(e){if(e.name!=='AbortError')s.failed=true;}finally{if(g!==generation)return;s.loading=false;}if(tab!=='discover')return;const batch=recommendBatch(s.pool,BATCH,{index:recommendation,liked:Object.values(liked),followed:Object.values(followed).map(x=>x.name),recent:s.shown,viewed:currentViews(),cursor:s.cursor||0});s.cursor=(s.cursor||0)+batch.length;const removed=new Set(batch.map(a=>a.id));s.pool=s.pool.filter(a=>!removed.has(a.id));for(const a of batch){s.shown.push(a);feed.append(card(a));}scheduleView();status.textContent='';if(!s.pool.length&&(s.failed||!s.offsets.length)){status.textContent=s.failed?'미술관 연결이 불안정해요. 맨 위에서 당겨 새로고침하세요.':'새로운 작품을 보려면 맨 위에서 당겨주세요.';more.hidden=true;}else{more.hidden=false;}}

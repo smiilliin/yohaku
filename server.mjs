@@ -15,7 +15,7 @@ const server=http.createServer(async(req,res)=>{
   try{
     const url=new URL(req.url,'http://localhost');
     if(url.pathname==='/api/user-config'&&req.method==='GET'){
-      try{const config=JSON.parse(await readFile(path.join(root,'firebase.user-config.json'),'utf8'));if(!config.projectId||config.projectId==='yohaku-2964c'||!config.apiKey||!config.authDomain||!config.appId)throw Error('bad config');const safe=Object.fromEntries(['apiKey','authDomain','projectId','appId','messagingSenderId','storageBucket'].filter(k=>typeof config[k]==='string').map(k=>[k,config[k]]));res.writeHead(200,{'Content-Type':mime['.json'],'Cache-Control':'no-store'});return res.end(JSON.stringify(safe));}catch{res.writeHead(404);return res.end();}
+      try{const config=JSON.parse(await readFile(path.join(root,'firebase.user-config.json'),'utf8'));if(!config.projectId||config.projectId==='yohaku-2964c'||!config.apiKey||!config.authDomain||!config.appId)throw Error('bad config');const safe=Object.fromEntries(['apiKey','authDomain','projectId','appId','messagingSenderId','storageBucket','appCheckSiteKey'].filter(k=>typeof config[k]==='string').map(k=>[k,config[k]]));res.writeHead(200,{'Content-Type':mime['.json'],'Cache-Control':'no-store'});return res.end(JSON.stringify(safe));}catch{res.writeHead(404);return res.end();}
     }
     if(url.pathname==='/api/priority'&&req.method==='POST'){
       if(!process.env.YOHAKU_FIREBASE_PROJECT||!process.env.YOHAKU_FIRESTORE_PYTHON){res.writeHead(404);return res.end();}

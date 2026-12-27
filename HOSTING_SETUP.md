@@ -20,3 +20,5 @@ Local development remains supported: use connect-firebase.ps1 -Serve. runtime.mj
 ## Request protection
 
 The browser limits museum API calls to 24 per rolling minute, caches repeated requests for five minutes, bounds request parameters and response size, and backs off after 429/503. These are cooperative client safeguards, not IP/DDoS protection. The static catalog files are content-hashed and cached; no public server or Firestore artwork-read endpoint exists. User Firebase rules default-deny and permit individual account data only. The separate Spark project may suspend service when the free quota is reached; it does not automatically bill. App Check is the next server-side attestation layer; enable enforcement only after testing real browsers and reviewing valid/invalid request metrics. Public Hosting itself is not protected by App Check.
+
+App Check: production domain only, score-based reCAPTCHA Enterprise provider, 6-hour token TTL. The public site key is included only in the generated Web SDK configuration, not a private key. Monitor valid/invalid requests before enabling enforcement; local development does not request production tokens.

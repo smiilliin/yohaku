@@ -22,7 +22,12 @@ export async function accountSession({onState,onData,guestData,onError}){
  const cfg=await configResponse.json();
  if(!cfg.projectId||cfg.projectId==='yohaku-2964c'||!cfg.apiKey||!cfg.authDomain||!cfg.appId){state('unconfigured');return null;}
  const [appSDK,aSDK,fSDK]=await Promise.all([import(SDK+'firebase-app.js'),import(SDK+'firebase-auth.js'),import(SDK+'firebase-firestore.js')]);
- authSDK=aSDK;fs=fSDK;const app=appSDK.initializeApp(cfg,'yohaku-users');auth=authSDK.getAuth(app);db=fs.getFirestore(app);
+ authSDK=aSDK;fs=fSDK;const {appCheckSiteKey,...firebaseConfig}=cfg;const app=appSDK.initializeApp(firebaseConfig,'yohaku-users');
+ if(HOSTED&&typeof appCheckSiteKey==='string'&&appCheckSiteKey){
+  try{const ac=await import(SDK+'firebase-app-check.js');const check=ac.initializeAppCheck(app,{provider:new ac.ReCaptchaEnterpriseProvider(appCheckSiteKey),isTokenAutoRefreshEnabled:true});ac.getToken(check).then(()=>document.body.dataset.appCheck='verified').catch(()=>document.body.dataset.appCheck='unavailable');}
+  catch{document.body.dataset.appCheck='unavailable';}
+ }
+ auth=authSDK.getAuth(app);db=fs.getFirestore(app);
  await authSDK.setPersistence(auth,authSDK.browserLocalPersistence);
  authSDK.onAuthStateChanged(auth,async(user)=>{
   const token=++epoch;stop();active=user;maps.likes={};maps.follows={};

@@ -34,7 +34,7 @@ def export_catalog(records,target):
  (target/'manifest.json').write_bytes(dumps({'version':1,'model':MODEL,'dimension':DIM,'count':len(seen),'shards':out}))
  return len(seen)
 def public_config(cfg):
- keys=('apiKey','authDomain','projectId','appId','messagingSenderId','storageBucket')
+ keys=('apiKey','authDomain','projectId','appId','messagingSenderId','storageBucket','appCheckSiteKey')
  if cfg.get('projectId')!='yohaku-users' or cfg.get('authDomain')!='yohaku-users.firebaseapp.com' or not cfg.get('apiKey') or not cfg.get('appId'):raise ValueError('incorrect user Firebase web configuration')
  return {k:cfg[k] for k in keys if isinstance(cfg.get(k),str)}
 def main():
