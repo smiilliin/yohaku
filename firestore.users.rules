@@ -1,0 +1,33 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function own(uid) { return request.auth != null && request.auth.uid == uid; }
+  function text(v,n) { return v is string && v.size() <= n; }
+  function artOK(a,artId) {
+   return a is map && a.keys().hasOnly(['id','title','artist','date','image','source','width','height','museum','license'])
+    && a.id == artId && artId.matches('^[0-9]{1,20}$')
+    && text(a.title,500) && text(a.artist,200) && text(a.date,100)
+    && text(a.image,1000) && text(a.source,1000)
+    && a.width is number && a.height is number
+    && a.museum == 'Cleveland Museum of Art' && a.license == 'CC0';
+  }
+  match /users/{uid} {
+   allow get: if own(uid);
+   allow create,update: if own(uid) && request.resource.data.keys().hasOnly(['schemaVersion','updatedAt'])
+    && request.resource.data.schemaVersion == 1 && request.resource.data.updatedAt == request.time;
+   match /likes/{artId} {
+    allow read, delete: if own(uid);
+    allow create,update: if own(uid) && request.resource.data.keys().hasOnly(['art','updatedAt'])
+      && request.resource.data.updatedAt == request.time && artOK(request.resource.data.art,artId);
+   }
+   match /follows/{artistId} {
+    allow read,delete: if own(uid);
+    allow create,update: if own(uid) && artistId.size() <= 500
+      && request.resource.data.keys().hasOnly(['name','updatedAt'])
+      && text(request.resource.data.name,200) && request.resource.data.name.size()>0
+      && request.resource.data.updatedAt == request.time;
+   }
+  }
+  match /{document=**} { allow read,write: if false; }
+ }
+}

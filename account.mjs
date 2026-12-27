@@ -1,0 +1,60 @@
+// Client-only Google sign-in and private, per-UID Firestore preferences.
+import {artistKey,safeURL} from './data.mjs';
+const SDK='https://www.gstatic.com/firebasejs/13.5.1/';
+export function cleanArtwork(a){
+ const id=String(a?.id??''),image=safeURL(a?.image,['openaccess-cdn.clevelandart.org']),source=safeURL(a?.source,['clevelandart.org','www.clevelandart.org']);
+ if(!/^\d{1,20}$/.test(id)||!image||!source)return null;
+ return {id,title:String(a.title||'Untitled').slice(0,500),artist:String(a.artist||'Unknown artist').slice(0,200),date:String(a.date||'').slice(0,100),image,source,width:Number(a.width)||0,height:Number(a.height)||0,museum:'Cleveland Museum of Art',license:'CC0'};
+}
+export function followId(name){let key=artistKey(name);return key?encodeURIComponent(key).slice(0,500):null;}
+export async function accountSession({onState,onData,guestData,onError}){
+ let auth,db,authSDK,fs,active=null,ready=false,epoch=0,unsub=[],mergeGuest=false;
+ const state=(phase,displayName='')=>onState({phase,displayName});
+ const stop=()=>{for(const f of unsub)f();unsub=[];ready=false;};
+ const col=(uid,key)=>fs.collection(db,'users',uid,key);
+ const maps={likes:{},follows:{}};
+ const readLikes=snap=>Object.fromEntries(snap.docs.map(d=>cleanArtwork(d.data().art)).filter(Boolean).map(a=>[a.id,a]));
+ const readFollows=snap=>Object.fromEntries(snap.docs.map(d=>d.data().name).filter(n=>typeof n==='string'&&artistKey(n)).map(n=>[artistKey(n),{name:n}]));
+ const emit=()=>onData({...maps.likes},{...maps.follows});
+ const configResponse=await fetch('/api/user-config',{cache:'no-store'});
+ if(!configResponse.ok){state('unconfigured');return null;}
+ const cfg=await configResponse.json();
+ if(!cfg.projectId||cfg.projectId==='yohaku-2964c'||!cfg.apiKey||!cfg.authDomain||!cfg.appId){state('unconfigured');return null;}
+ const [appSDK,aSDK,fSDK]=await Promise.all([import(SDK+'firebase-app.js'),import(SDK+'firebase-auth.js'),import(SDK+'firebase-firestore.js')]);
+ authSDK=aSDK;fs=fSDK;const app=appSDK.initializeApp(cfg,'yohaku-users');auth=authSDK.getAuth(app);db=fs.getFirestore(app);
+ await authSDK.setPersistence(auth,authSDK.browserLocalPersistence);
+ authSDK.onAuthStateChanged(auth,async(user)=>{
+  const token=++epoch;stop();active=user;maps.likes={};maps.follows={};
+  if(!user){mergeGuest=false;state('guest');onData(null,null);return;}
+  // Immediately clear any previous account's UI; never persist account data in guest storage.
+  state('loading',user.displayName||'');onData({},{});
+  try{
+   const uid=user.uid,L=col(uid,'likes'),F=col(uid,'follows');
+   const [ls,fl]=await Promise.all([fs.getDocs(L),fs.getDocs(F)]);
+   if(token!==epoch)return;
+   maps.likes=readLikes(ls);maps.follows=readFollows(fl);
+   await fs.setDoc(fs.doc(db,'users',uid),{schemaVersion:1,updatedAt:fs.serverTimestamp()},{merge:true});
+   if(token!==epoch)return;
+   if(mergeGuest){
+    const guest=guestData(),ops=[];
+    for(const a of Object.values(guest.likes||{})){const clean=cleanArtwork(a);if(clean&&!maps.likes[clean.id])ops.push([fs.doc(L,clean.id),{art:clean,updatedAt:fs.serverTimestamp()}]);}
+    for(const x of Object.values(guest.follows||{})){const n=String(x.name||'').slice(0,200),id=followId(n);if(id&&!maps.follows[artistKey(n)])ops.push([fs.doc(F,id),{name:n,updatedAt:fs.serverTimestamp()}]);}
+    for(let i=0;i<ops.length;i+=400){if(token!==epoch)return;const batch=fs.writeBatch(db);for(const [ref,data] of ops.slice(i,i+400))batch.set(ref,data);await batch.commit();}
+    const [newL,newF]=await Promise.all([fs.getDocs(L),fs.getDocs(F)]);if(token!==epoch)return;maps.likes=readLikes(newL);maps.follows=readFollows(newF);
+   }
+   mergeGuest=false;ready=true;emit();state('signed-in',user.displayName||'');
+   unsub.push(fs.onSnapshot(L,s=>{if(token===epoch){maps.likes=readLikes(s);emit();}},onError),fs.onSnapshot(F,s=>{if(token===epoch){maps.follows=readFollows(s);emit();}},onError));
+  }catch(e){if(token===epoch){state('error',user.displayName||'');onError(e);}}
+ },onError);
+ const change=async(key,id,value)=>{
+  if(!active||!ready)throw Error('account not ready');
+  const ref=fs.doc(col(active.uid,key),id);
+  if(value===null)await fs.deleteDoc(ref);else await fs.setDoc(ref,{...value,updatedAt:fs.serverTimestamp()});
+ };
+ return {
+  signIn:async()=>{mergeGuest=true;try{await authSDK.signInWithPopup(auth,new authSDK.GoogleAuthProvider());}catch(e){mergeGuest=false;throw e;}},
+  signOut:()=>authSDK.signOut(auth),
+  setLike:(art,yes)=>{const a=cleanArtwork(art);if(!a)throw Error('invalid artwork');return change('likes',a.id,yes?{art:a}:null);},
+  setFollow:(name,yes)=>{const n=String(name||'').slice(0,200),id=followId(n);if(!id)throw Error('invalid artist');return change('follows',id,yes?{name:n}:null);}
+ };
+}

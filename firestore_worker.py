@@ -77,7 +77,15 @@ def embed(db, limit, batch_size):
     from google.cloud import firestore
     from build_embeddings import fetch, torch, AutoModel, AutoProcessor, np, eligible
     col = db.collection(COLLECTION)
-    pending = list(col.where(filter=FieldFilter("status", "==", "pending")).limit(limit).stream())
+    urgent = list(col.where(filter=FieldFilter("priority", "==", True)).limit(limit).stream())
+    pending = [x for x in urgent if x.to_dict().get("status")=="pending"]
+    seen={x.id for x in pending}
+    if len(pending)<limit:
+        ordinary=col.where(filter=FieldFilter("status","==","pending")).limit(limit).stream()
+        for snap in ordinary:
+            if snap.id not in seen:
+                pending.append(snap);seen.add(snap.id)
+                if len(pending)>=limit:break
     if not pending:
         print("no pending artworks", flush=True)
         return
@@ -112,7 +120,7 @@ def embed(db, limit, batch_size):
                 if result is not None:
                     continue
                 attempts = int(record.get("attempts",0))+1
-                write.set(snap.reference, dict(attempts=attempts, status="failed" if attempts>=3 else "pending",
+                write.set(snap.reference, dict(attempts=attempts, priority=False if attempts>=3 else bool(record.get("priority")), status="failed" if attempts>=3 else "pending",
                                              updatedAt=firestore.SERVER_TIMESTAMP), merge=True)
                 failures += 1
             write.commit()

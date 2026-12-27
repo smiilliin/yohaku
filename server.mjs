@@ -9,10 +9,21 @@ const port=Number(process.env.PORT||4173);
 const host=process.env.HOST||'127.0.0.1';
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'};
 const cache=new Map(), ttl=60*60*1000;
-const run=promisify(execFile);let cloudBusy=false;const recommendationCache=new Map(),recommendationTTL=5*60*1000;
+let priorityTimes=[],priorityDone=new Set(); const run=promisify(execFile);let cloudBusy=false;const recommendationCache=new Map(),recommendationTTL=5*60*1000;
 const server=http.createServer(async(req,res)=>{
   try{
     const url=new URL(req.url,'http://localhost');
+    if(url.pathname==='/api/user-config'&&req.method==='GET'){
+      try{const config=JSON.parse(await readFile(path.join(root,'firebase.user-config.json'),'utf8'));if(!config.projectId||config.projectId==='yohaku-2964c'||!config.apiKey||!config.authDomain||!config.appId)throw Error('bad config');const safe=Object.fromEntries(['apiKey','authDomain','projectId','appId','messagingSenderId','storageBucket'].filter(k=>typeof config[k]==='string').map(k=>[k,config[k]]));res.writeHead(200,{'Content-Type':mime['.json'],'Cache-Control':'no-store'});return res.end(JSON.stringify(safe));}catch{res.writeHead(404);return res.end();}
+    }
+    if(url.pathname==='/api/priority'&&req.method==='POST'){
+      if(!process.env.YOHAKU_FIREBASE_PROJECT||!process.env.YOHAKU_FIRESTORE_PYTHON){res.writeHead(404);return res.end();}
+      if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)||req.headers.origin!=='http://'+req.headers.host){res.writeHead(403);return res.end();}
+      const id=url.searchParams.get('id')||'';if(!/^\d{1,20}$/.test(id)){res.writeHead(400);return res.end();}
+      if(priorityDone.has(id)){res.writeHead(200,{'Content-Type':mime['.json']});return res.end('{"status":"known"}');}
+      priorityTimes=priorityTimes.filter(t=>Date.now()-t<60000);if(priorityTimes.length>=12){res.writeHead(429);return res.end();}priorityTimes.push(Date.now());
+      const {stdout}=await run(process.env.YOHAKU_FIRESTORE_PYTHON,['-B',path.join(root,'firestore_priority.py'),id],{timeout:20000,maxBuffer:65536,windowsHide:true});const data=JSON.parse(stdout);if(priorityDone.size>=1000)priorityDone.clear();priorityDone.add(id);res.writeHead(200,{'Content-Type':mime['.json']});return res.end(JSON.stringify(data));
+    }
     if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);return res.end();}
     if(url.pathname==='/api/recommendations'){
       if(!process.env.YOHAKU_FIREBASE_PROJECT||!process.env.YOHAKU_FIRESTORE_PYTHON){res.writeHead(404);return res.end();}
@@ -55,7 +66,7 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':mime['.json']});return res.end(data);
     }
     let rel=decodeURIComponent(url.pathname).replace(/^\/+/, '')||'index.html';
-    const allowed=new Set(['index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','embeddings.json','seed.json','manifest.webmanifest','icon.svg','sw.js']);
+    const allowed=new Set(['index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','embeddings.json','seed.json','manifest.webmanifest','icon.svg','sw.js']);
     if(!allowed.has(rel)){res.writeHead(404);return res.end('Not found');}
     let body;try{body=await readFile(path.join(root,rel));}catch(e){if(e.code==='ENOENT'){res.writeHead(404);return res.end('Not found');}throw e;}
     res.writeHead(200,{'Content-Type':mime[path.extname(rel)]||'application/octet-stream','Cache-Control':'no-cache'});res.end(req.method==='HEAD'?undefined:body);

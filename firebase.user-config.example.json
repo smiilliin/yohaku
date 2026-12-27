@@ -1,0 +1,6 @@
+{
+  "apiKey": "YOUR_USER_PROJECT_WEB_API_KEY",
+  "authDomain": "YOUR_USER_PROJECT.firebaseapp.com",
+  "projectId": "YOUR_USER_PROJECT",
+  "appId": "YOUR_WEB_APP_ID"
+}

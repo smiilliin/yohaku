@@ -42,7 +42,7 @@ def ready_fields(art, values, sha):
     from google.cloud.firestore_v1.vector import Vector
     from google.cloud import firestore
     return dict(art=art, embedding=Vector(vector_values(values)), image_sha256=sha,
-                model=MODEL, status="ready", artistKey=artist_key(art), tags=art.get("tags",[]),
+                model=MODEL, status="ready", priority=False, artistKey=artist_key(art), tags=art.get("tags",[]),
                 sampleKey=sample_key(doc_id(art)), updatedAt=firestore.SERVER_TIMESTAMP)
 
 def source_metadata(record):
