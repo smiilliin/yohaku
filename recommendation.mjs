@@ -8,13 +8,15 @@ export function makeIndex(payload){
 }
 export function topKSimilarity(v,positives,k=3){if(!v||!positives.length)return null;const scores=positives.map(p=>dot(v,p)).sort((a,b)=>b-a).slice(0,k);return scores.reduce((a,b)=>a+b,0)/scores.length;}
 export const MIX=['visual','follow','visual','explore','visual','random','visual','follow','explore','visual'];
-export function recommendBatch(pool,count,{index=null,liked=[],followed=[],recent=[],previous=new Set(),cursor=0,random=Math.random}={}){
+export function recommendBatch(pool,count,{index=null,liked=[],followed=[],recent=[],previous=new Set(),viewed=new Map(),cursor=0,random=Math.random}={}){
  const vectors=index?.vectors??new Map(),likeIds=new Set(liked.map(a=>String(a.id))),positives=liked.map(a=>vectors.get(String(a.id))).filter(Boolean),names=new Set(followed.map(artistKey).filter(Boolean));
  const followVectors=(index?.arts??[]).filter(a=>names.has(artistKey(a.artist))).map(a=>vectors.get(a.id)).filter(Boolean);
  let remaining=pool.filter(a=>!likeIds.has(a.id));if(remaining.length<count)remaining=pool.slice();
  const picked=[],last=[...recent].slice(-5);
  for(let i=0;i<count&&remaining.length;i++){
-  let slot=MIX[(cursor+i)%MIX.length];let list=remaining.filter(a=>!previous.has(a.id));if(!list.length)list=remaining;
+  let slot=MIX[(cursor+i)%MIX.length];let list=remaining.filter(a=>!viewed.has(a.id));
+  if(!list.length){const oldest=Math.min(...remaining.map(a=>viewed.get(a.id)));list=remaining.filter(a=>viewed.get(a.id)===oldest);}
+  const notPrevious=list.filter(a=>!previous.has(a.id));if(notPrevious.length)list=notPrevious;
   if(slot==='visual'&&positives.length) {const v=list.filter(a=>vectors.has(a.id));if(v.length)list=v;else slot='explore';}
   else if(slot==='visual')slot='explore';
   if(slot==='follow'){const exact=list.filter(a=>names.has(artistKey(a.artist)));if(exact.length)list=exact;else if(followVectors.length){const v=list.filter(a=>vectors.has(a.id));if(v.length)list=v;else slot='explore';}else slot='explore';}

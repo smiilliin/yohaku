@@ -8,7 +8,7 @@ import path from 'node:path';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.PORT||4173);
 const host=process.env.HOST||'127.0.0.1';
-const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'};
+const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png'};
 const cache=new Map(), ttl=60*60*1000;
 let priorityTimes=[],priorityDone=new Set(); const run=promisify(execFile);let cloudBusy=false;const recommendationCache=new Map(),recommendationTTL=5*60*1000;
 const server=http.createServer(async(req,res)=>{
@@ -80,7 +80,7 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':mime['.json']});return res.end(data);
     }
     let rel=decodeURIComponent(url.pathname).replace(/^\/+/, '')||'index.html';
-    const allowed=new Set(['index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','embeddings.json','seed.json','print-seed.json','manifest.webmanifest','icon.svg','sw.js']);
+    const allowed=new Set(['index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','view-history.mjs','embeddings.json','seed.json','print-seed.json','manifest.webmanifest','icon.svg','icon-192.png','icon-512.png','icon-180.png','sw.js']);
     if(!allowed.has(rel)){res.writeHead(404);return res.end('Not found');}
     let body;try{body=await readFile(path.join(root,rel));}catch(e){if(e.code==='ENOENT'){res.writeHead(404);return res.end('Not found');}throw e;}
     res.writeHead(200,{'Content-Type':mime[path.extname(rel)]||'application/octet-stream','Cache-Control':'no-cache'});res.end(req.method==='HEAD'?undefined:body);
