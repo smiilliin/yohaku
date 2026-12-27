@@ -52,21 +52,21 @@ function artistRow(entry){
 function localMatches(q){const needle=artistQuery(q).normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();const map=new Map();for(const a of known.values()){const k=artistKey(a.artist);if(k&&k.normalize('NFD').replace(/\p{Diacritic}/gu,'').includes(needle)&&!map.has(k))map.set(k,{name:a.artist,art:a});}return [...map.values()].slice(0,20);}
 function drawSearch(results,message=''){const list=el('artist-result-list');if(!list)return;list.replaceChildren();for(const entry of results)list.append(artistRow(entry));if(message)list.append(node('p',message,'search-note'));else if(!results.length)list.append(node('div','검색 결과가 없어요. 영문 작가 이름을 시도해보세요.','empty'));}
 async function searchArtists(q){
- const token=++searchGeneration;searchController?.abort();searchController=new AbortController();searchQuery=q.trim();
+ const token=++searchGeneration;searchController?.abort();searchController=new AbortController();searchQuery=q.trim().slice(0,160);
  if(tab!=='artists')return;if(!searchQuery){searchResults=[];drawSearch(Object.values(followed).reverse(),Object.keys(followed).length?'':'관심 있는 작가를 검색해 보세요.');return;}
  if(isUkiyoeQuery(searchQuery)){searchResults=['Katsushika Hokusai','Utagawa Hiroshige','Kitagawa Utamaro'].map(name=>({name,info:'浮世絵 · Ukiyo-e'}));drawSearch(searchResults);return;} const local=localMatches(searchQuery);searchResults=local;drawSearch(local,'검색 중…');if(searchQuery.length<2)return;
  try{const u=new URL('/api/artists',location.origin);u.searchParams.set('name',artistQuery(searchQuery));const j=HOSTED?await museumArtists(artistQuery(searchQuery),searchController.signal):await fetch(u,{signal:searchController.signal}).then(r=>{if(!r.ok)throw Error('artist search');return r.json();});if(token!==searchGeneration||tab!=='artists')return;const results=new Map(local.map(x=>[artistKey(x.name),x]));for(const c of j.data||[]){const key=artistKey(c.name);if(key&&!results.has(key))results.set(key,{name:c.name,info:[c.nationality,c.birth_year&&c.death_year?c.birth_year+'–'+c.death_year:''].filter(Boolean).join(' · ')});}searchResults=[...results.values()].slice(0,40);drawSearch(searchResults);}
  catch(e){if(e.name!=='AbortError'&&token===searchGeneration&&tab==='artists')drawSearch(local,'미술관 연결이 불안정해요. 현재 확보한 작가만 표시합니다.');}
 }
-function renderArtists(){feed.replaceChildren();status.textContent='';more.hidden=true;const form=node('form',null,'artist-search'),input=node('input');input.type='search';input.placeholder='작가 이름 검색';input.setAttribute('aria-label','작가 이름 검색');input.autocomplete='off';input.value=searchQuery;const b=node('button','검색');b.type='submit';form.append(input,b);form.addEventListener('submit',e=>{e.preventDefault();clearTimeout(searchTimer);searchArtists(input.value);});input.addEventListener('input',()=>{searchQuery=input.value;clearTimeout(searchTimer);searchTimer=setTimeout(()=>searchArtists(input.value),300);});const list=node('div');list.id='artist-result-list';feed.append(form,list);if(searchQuery){drawSearch(searchResults);searchArtists(searchQuery);}else drawSearch(Object.values(followed).reverse(),Object.keys(followed).length?'':'관심 있는 작가를 검색해 보세요.');}
+function renderArtists(){feed.replaceChildren();status.textContent='';more.hidden=true;const form=node('form',null,'artist-search'),input=node('input');input.type='search';input.placeholder='작가 이름 검색';input.setAttribute('aria-label','작가 이름 검색');input.autocomplete='off';input.maxLength=160;input.value=searchQuery;const b=node('button','검색');b.type='submit';form.append(input,b);form.addEventListener('submit',e=>{e.preventDefault();clearTimeout(searchTimer);searchArtists(input.value);});input.addEventListener('input',()=>{searchQuery=input.value;clearTimeout(searchTimer);searchTimer=setTimeout(()=>searchArtists(input.value),300);});const list=node('div');list.id='artist-result-list';feed.append(form,list);if(searchQuery){drawSearch(searchResults);searchArtists(searchQuery);}else drawSearch(Object.values(followed).reverse(),Object.keys(followed).length?'':'관심 있는 작가를 검색해 보세요.');}
 function selectTab(next){tab=next;document.body.dataset.tab=tab;for(const b of document.querySelectorAll('.tab')){const yes=b.dataset.tab===tab||(tab==='artist'&&b.dataset.tab==='artists');b.classList.toggle('active',yes);if(yes)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}}
-let artistReturn=null,restoringView=false,refreshing=false,refreshTicket=0;
+let artistReturn=null,restoringView=false,refreshing=false,refreshTicket=0,lastRefreshAt=0;
 function setTab(next){
  recordVisible();lastVisible=null;
  if(next!=='discover')cancelRefresh();
  if(tab==='artist'){artistReturn=null;if(history.state?.yohakuArtist)history.replaceState({yohakuBase:true},'');}
  artistGeneration++;activeArtist=null;searchController?.abort();clearTimeout(searchTimer);
- if(next==='discover'){const wasDiscover=tab==='discover';selectTab('discover');if(!wasDiscover){feed.replaceChildren();main.scrollTop=0;}refreshDiscover(wasDiscover);return;}
+ if(next==='discover'){const wasDiscover=tab==='discover';selectTab('discover');if(!wasDiscover){feed.replaceChildren();main.scrollTop=0;}refreshDiscover(wasDiscover,!wasDiscover);return;}
  selectTab(next);state?.controller.abort();if(tab==='collection')renderCollection();else renderArtists();main.scrollTop=0;
 }
 function restoreArtistOrigin(){
@@ -114,9 +114,9 @@ async function refreshIndex(expected,cloudOnly=false){
 function cancelRefresh(){
  if(!refreshing)return;refreshTicket++;refreshing=false;document.body.classList.remove('refreshing');main.style.scrollSnapType='';
 }
-async function refreshDiscover(animate=true){
- if(refreshing||tab!=='discover')return;
- recordVisible();refreshing=true;const ticket=++refreshTicket;const valid=()=>ticket===refreshTicket&&tab==='discover';
+async function refreshDiscover(animate=true,force=false){
+ if(refreshing||tab!=='discover'||(!force&&Date.now()-lastRefreshAt<1500))return;
+ lastRefreshAt=Date.now();recordVisible();refreshing=true;const ticket=++refreshTicket;const valid=()=>ticket===refreshTicket&&tab==='discover';
  generation++;state?.controller.abort();if(state)state.loading=false;
  document.body.classList.add('refreshing');el('announce').textContent='새 작품을 불러오는 중';
  main.style.scrollSnapType='none';

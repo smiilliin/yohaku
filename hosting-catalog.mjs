@@ -4,19 +4,55 @@ import {HOSTED} from './runtime.mjs';
 const BASE='https://openaccess-api.clevelandart.org/api/';
 const MODEL='google/siglip2-base-patch16-224',DIM=768;
 let manifestPromise,manifestAt=0,lastManifest,cache=new Map();
+export function requestBudget(max=24,windowMs=60000,clock=Date.now){
+ let times=[],blockedUntil=0;
+ return {
+  take(){const now=clock();times=times.filter(t=>t>now-windowMs);if(now<blockedUntil||times.length>=max)return false;times.push(now);return true;},
+  backoff(ms){blockedUntil=Math.max(blockedUntil,clock()+Math.min(600000,Math.max(30000,ms||60000)));},
+ };
+}
+export function retryDelay(value,now=Date.now()){
+ if(!value)return 60000;const n=Number(value);
+ return Number.isFinite(n)?Math.max(0,n*1000):Math.max(0,Date.parse(value)-now)||60000;
+}
+const museumBudget=requestBudget(),museumCache=new Map();
 async function json(url,signal){
  const deadline=AbortSignal.timeout(12000),combined=signal?AbortSignal.any([signal,deadline]):deadline;
- const r=await fetch(url,{signal:combined,headers:{Accept:'application/json'}});if(!r.ok)throw Error('catalog unavailable');return r.json();
+ const r=await fetch(url,{signal:combined,headers:{Accept:'application/json'}});
+ if(!r.ok){const e=Error('catalog unavailable');e.status=r.status;e.retryAfter=r.headers.get('Retry-After');throw e;}
+ const limit=2*1024*1024;
+ if(Number(r.headers.get('Content-Length'))>limit)throw Error('catalog response too large');
+ if(!r.body)return r.json();
+ const reader=r.body.getReader(),parts=[];let size=0;
+ try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw Error('catalog response too large');}parts.push(value);}}
+ finally{reader.releaseLock();}
+ const bytes=new Uint8Array(size);let offset=0;for(const part of parts){bytes.set(part,offset);offset+=part.length;}
+ return JSON.parse(new TextDecoder().decode(bytes));
 }
 async function museumJSON(url,signal){
- for(let i=0;i<2;i++){try{return await json(url,signal);}catch(e){if(signal?.aborted||i===1)throw e;}}
+ const key=String(url),cached=museumCache.get(key),now=Date.now();
+ if(cached&&now-cached.at<300000)return cached.data;
+ for(let i=0;i<2;i++){
+  if(signal?.aborted)throw new DOMException('aborted','AbortError');
+  if(!museumBudget.take()){if(cached)return cached.data;throw Error('museum request cooldown');}
+  try{
+   const data=await json(url,signal);
+   if(museumCache.size>=128)museumCache.delete(museumCache.keys().next().value);
+   museumCache.set(key,{data,at:Date.now()});return data;
+  }catch(e){
+   if(e.status===429||e.status===503){museumBudget.backoff(retryDelay(e.retryAfter));if(cached)return cached.data;throw e;}
+   if(signal?.aborted||i===1||e.status&&e.status<500){if(cached&&!signal?.aborted)return cached.data;throw e;}
+  }
+ }
 }
 export async function museumArtists(name,signal){
+ name=String(name||'').trim();if(name.length<2||name.length>160)throw Error('invalid artist name');
  const u=new URL('creators/',BASE);u.searchParams.set('name',name);u.searchParams.set('limit','30');
  const j=await museumJSON(u,signal);return {data:(j.data||[]).filter(x=>x.name).map(({id,name,nationality,birth_year,death_year})=>({id,name,nationality,birth_year,death_year}))};
 }
 export async function museumPage(skip,limit,artist,kind){
  const signal=kind.signal;kind=kind.kind||(artist?'all':'painting');
+ if(!Number.isInteger(skip)||skip<0||skip>50000||!Number.isInteger(limit)||limit<1||limit>48||String(artist||'').length>160||!['painting','woodblock','all'].includes(kind))throw Error('invalid catalog request');
  async function part(type,offset,count){
   const u=new URL('artworks/',BASE);
   for(const [k,v] of Object.entries({cc0:1,has_image:1,type:type==='painting'?'Painting':'Print',skip:offset,limit:Math.max(1,count),fields:'id,title,type,share_license_status,url,images,creators,creation_date,department,technique,culture'}))u.searchParams.set(k,v);
@@ -42,7 +78,7 @@ async function manifest(){
  return manifestPromise;
 }
 export function chooseShards(m,likes,artists,random=Math.random){
- const anchors=new Set(likes.map(String)),names=new Set(artists.map(artistKey));
+ const anchors=new Set(likes.slice(0,6).map(String)),names=new Set(artists.slice(0,3).map(artistKey));
  const valid=m.shards.filter(s=>/^shard-[0-9a-f]{2}-[0-9a-f]{16}\.json$/.test(s.file)&&Array.isArray(s.ids)&&Array.isArray(s.artists));
  const preferred=valid.filter(s=>s.ids.some(id=>anchors.has(id)));
  const follows=shuffle(valid.filter(s=>s.artists.some(a=>names.has(a))&&!preferred.includes(s)),random).slice(0,2);

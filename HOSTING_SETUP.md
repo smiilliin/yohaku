@@ -16,3 +16,7 @@ The build uses an explicit asset allowlist. The public Firebase Web SDK configur
 The scheduled workflow auto-publishes if YOHAKU_HOSTING_ENABLED=true. The existing restricted WIF identity needs Firebase Hosting Admin only in the artwork project (in addition to the existing narrow catalog permissions). No service account key or access to the user project is required. The Google sign-in domain yohaku-2964c.web.app is authorized in the user project. Keep both projects on Spark. Firebase Hosting quotas apply; images are loaded from the museum CDN. For a PWA install, open the live URL in Safari and use Share → Add to Home Screen.
 
 Local development remains supported: use connect-firebase.ps1 -Serve. runtime.mjs defaults to local mode; the Hosting build sets it to true only in the output folder.
+
+## Request protection
+
+The browser limits museum API calls to 24 per rolling minute, caches repeated requests for five minutes, bounds request parameters and response size, and backs off after 429/503. These are cooperative client safeguards, not IP/DDoS protection. The static catalog files are content-hashed and cached; no public server or Firestore artwork-read endpoint exists. User Firebase rules default-deny and permit individual account data only. The separate Spark project may suspend service when the free quota is reached; it does not automatically bill. App Check is the next server-side attestation layer; enable enforcement only after testing real browsers and reviewing valid/invalid request metrics. Public Hosting itself is not protected by App Check.
