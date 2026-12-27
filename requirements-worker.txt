@@ -1,0 +1,8 @@
+google-cloud-firestore>=2.21,<3
+numpy>=1.26
+Pillow>=10
+requests>=2.32
+transformers>=4.51,<6
+sentencepiece
+safetensors
+torchvision

@@ -1,0 +1,21 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {normalize,unique,shuffle,isDoubleTap} from './data.mjs';import {readFile} from 'node:fs/promises';
+test('CC0 real paintings only, official links, manuscript excluded',()=>{const x={id:1,title:'x',type:'Painting',share_license_status:'CC0',url:'https://clevelandart.org/art/1',images:{web:{url:'https://openaccess-cdn.clevelandart.org/1/a.jpg'}}};assert.equal(normalize(x).id,'1');assert.equal(normalize({...x,type:'Sculpture'}),null);assert.equal(normalize({...x,title:'Text page (blank)'}),null);assert.equal(normalize({...x,share_license_status:'Copyrighted'}),null);assert.equal(normalize({...x,url:'javascript:alert(1)'}),null);});
+test('shuffle and no duplicates',()=>{const x=[{id:'a'},{id:'b'},{id:'a'}];assert.deepEqual(unique(x).map(a=>a.id),['a','b']);assert.equal(shuffle(x,()=>0).length,3);assert.equal(x[0].id,'a');});
+test('real seed filter and picture links',async()=>{const j=JSON.parse(await readFile(new URL('./seed.json',import.meta.url),'utf8'));const a=j.data.map(normalize).filter(Boolean);assert.ok(a.length>=24);assert.ok(a.every(x=>x.license==='CC0'));assert.equal(unique(a).length,a.length);console.log('Eligible seed paintings:',a.length);});
+test('double tap timing, distance, swipe ignored',()=>{const a={x:100,y:100,t:1000};assert.equal(isDoubleTap(a,{x:104,y:99,t:1200}),true);assert.equal(isDoubleTap(a,{x:100,y:200,t:1200}),false);assert.equal(isDoubleTap(a,{x:100,y:100,t:1500}),false);});
+import {constrainPan,zoomFrom} from './gestures.mjs';import {artistKey} from './data.mjs';test('pinch zoom anchored, bounded, reset',()=>{assert.deepEqual(zoomFrom({scale:1,x:0,y:0},2,{x:10,y:20}),{scale:2,x:-10,y:-20});assert.equal(zoomFrom({scale:1,x:0,y:0},99,{x:0,y:0}).scale,4);assert.deepEqual(constrainPan({width:400,height:600},{width:400,height:600},{scale:2,x:500,y:-500}),{scale:2,x:200,y:-300});assert.deepEqual(constrainPan({width:400,height:600},{width:200,height:600},{scale:1,x:120,y:100}),{scale:1,x:0,y:0});});test('artist key and unknown exclusion',()=>{assert.equal(artistKey(' Claude Monet '),'claude monet');assert.equal(artistKey('Unknown artist'),'');});
+
+import {makeIndex,topKSimilarity,recommendBatch,artistQuery,normalized,MIX} from './recommendation.mjs';
+test('recommendation preserves multiple tastes, no fabricated model data',()=>{
+ const a=[1,0],b=[0,1];assert.equal(topKSimilarity(a,[a,b],1),1);assert.equal(topKSimilarity(a,[],3),null);assert.equal(makeIndex({version:1,dimension:2,items:[]}),null);
+ assert.equal(MIX.filter(x=>x==='visual').length,5);assert.equal(MIX.filter(x=>x==='follow').length,2);
+});
+test('ranking selects relevant vector and exact followed creator, unique and avoids recent',()=>{
+ const a={id:'a',artist:'Monet'},b={id:'b',artist:'Renoir'},c={id:'c',artist:'Other'},d={id:'d',artist:'Unknown'};
+ const index={arts:[a,b,c,d],vectors:new Map([['a',normalized([1,0])],['b',normalized([.9,.1])],['c',normalized([0,1])],['d',normalized([-.5,.5])]])};
+ const output=recommendBatch([a,b,c,d],2,{index,liked:[a],followed:['Other'],random:()=>0,cursor:0});
+ assert.deepEqual(output.map(x=>x.id),['b','c']);
+ assert.equal(new Set(recommendBatch([a,b,c,d],4,{index,random:()=>0}).map(x=>x.id)).size,4);
+ assert.equal(recommendBatch([a,b,c,d],1,{previous:new Set(['a']),random:()=>0})[0].id,'b');
+});
+test('artist name aliases and partial search input',()=>{assert.equal(artistQuery(' 모네 '),'Monet');assert.equal(artistQuery('Van Gogh'),'Van Gogh');assert.equal(artistQuery(' da Vinci '),'da Vinci');});

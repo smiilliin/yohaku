@@ -1,0 +1,43 @@
+name: Yohaku daily artwork collection
+on:
+  schedule:
+    - cron: '19 19 * * *'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Maximum embedding attempts (1-500)'
+        default: '200'
+        required: true
+concurrency:
+  group: yohaku-collection
+  cancel-in-progress: false
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  collect:
+    if: vars.YOHAKU_FIREBASE_PROJECT != '' && vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_SERVICE_ACCOUNT != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      YOHAKU_FIREBASE_PROJECT: ${{ vars.YOHAKU_FIREBASE_PROJECT }}
+      HF_HOME: ${{ github.workspace }}/.hf-cache
+      WORK_LIMIT: ${{ inputs.limit || '200' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v4
+        with:
+          path: .hf-cache
+          key: siglip2-base-patch16-224-v1
+      - run: |
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements-worker.txt
+      - uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ vars.YOHAKU_FIREBASE_PROJECT }}
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - run: python firestore_worker.py --pages 3 --limit "$WORK_LIMIT" --batch 8

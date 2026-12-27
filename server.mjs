@@ -1,0 +1,64 @@
+import http from 'node:http';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {readFile,stat} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+const root=path.dirname(fileURLToPath(import.meta.url));
+const port=Number(process.env.PORT||4173);
+const host=process.env.HOST||'127.0.0.1';
+const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'};
+const cache=new Map(), ttl=60*60*1000;
+const run=promisify(execFile);let cloudBusy=false;const recommendationCache=new Map(),recommendationTTL=5*60*1000;
+const server=http.createServer(async(req,res)=>{
+  try{
+    const url=new URL(req.url,'http://localhost');
+    if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);return res.end();}
+    if(url.pathname==='/api/recommendations'){
+      if(!process.env.YOHAKU_FIREBASE_PROJECT||!process.env.YOHAKU_FIRESTORE_PYTHON){res.writeHead(404);return res.end();}
+
+      const likes=url.searchParams.getAll('like').filter(x=>/^\d{1,20}$/.test(x)).slice(0,6);
+      const artists=url.searchParams.getAll('artist').filter(x=>x.length>0&&x.length<=160).slice(0,3);
+      const cloudKey=JSON.stringify([likes.slice().sort(),artists.slice().sort()]);
+      const cached=recommendationCache.get(cloudKey);
+      if(cached&&Date.now()-cached.time<recommendationTTL){res.writeHead(200,{'Content-Type':mime['.json'],'Cache-Control':'no-store'});return res.end(cached.data);}
+      if(cloudBusy){res.writeHead(429);return res.end();}
+      cloudBusy=true;
+      try{
+        const {stdout}=await run(process.env.YOHAKU_FIRESTORE_PYTHON,['-B',path.join(root,'firestore_candidates.py'),'--likes',JSON.stringify(likes),'--artists',JSON.stringify(artists)],{timeout:20000,maxBuffer:8*1024*1024,windowsHide:true});
+        const data=JSON.parse(stdout), serialized=JSON.stringify(data);
+        if(recommendationCache.size>=5)recommendationCache.delete(recommendationCache.keys().next().value);
+        recommendationCache.set(cloudKey,{time:Date.now(),data:serialized});
+        res.writeHead(200,{'Content-Type':mime['.json'],'Cache-Control':'no-store'});return res.end(JSON.stringify(data));
+      }finally{cloudBusy=false;}
+    }
+    if(url.pathname==='/api/artists'){
+      const name=(url.searchParams.get('name')||'').trim();if(name.length<2||name.length>160){res.writeHead(400);return res.end('invalid artist name');}
+      const key='artists:'+name.toLowerCase();if(cache.has(key)&&Date.now()-cache.get(key).time<ttl){res.writeHead(200,{'Content-Type':mime['.json']});return res.end(cache.get(key).data);}
+      const u=new URL('https://openaccess-api.clevelandart.org/api/creators/');u.searchParams.set('name',name);u.searchParams.set('limit','30');
+      const upstream=await fetch(u,{signal:AbortSignal.timeout(12000),headers:{Accept:'application/json','User-Agent':'Yohaku/0.1 prototype'}});
+      if(!upstream.ok)throw Error('museum unavailable');const json=await upstream.json();
+      const data=JSON.stringify({data:(json.data||[]).filter(x=>x.name).map(x=>({id:x.id,name:x.name,nationality:x.nationality,birth_year:x.birth_year,death_year:x.death_year}))});if(cache.size>=100)cache.delete(cache.keys().next().value);cache.set(key,{data,time:Date.now()});res.writeHead(200,{'Content-Type':mime['.json']});return res.end(data);
+    }
+    if(url.pathname==='/api/paintings'){
+      const skip=Number(url.searchParams.get('skip')||0),limit=Number(url.searchParams.get('limit')||24);
+      if(!Number.isInteger(skip)||skip<0||skip>50000||!Number.isInteger(limit)||limit<1||limit>48){res.writeHead(400);return res.end('invalid pagination');}
+      const artist=(url.searchParams.get('artist')||'').trim();if(artist.length>160){res.writeHead(400);return res.end('invalid artist');} const key=skip+':'+limit+':'+artist;
+      if(cache.has(key)&&Date.now()-cache.get(key).time<ttl){res.writeHead(200,{'Content-Type':mime['.json']});return res.end(cache.get(key).data);}
+      const u=new URL('https://openaccess-api.clevelandart.org/api/artworks/');
+      for(const [k,v] of Object.entries({cc0:1,has_image:1,type:'Painting',skip,limit}))u.searchParams.set(k,v);
+      if(artist)u.searchParams.set('artists',artist); const upstream=await fetch(u,{signal:AbortSignal.timeout(12000),headers:{Accept:'application/json','User-Agent':'Yohaku/0.1 prototype'}});
+      if(!upstream.ok)throw Error('museum unavailable');
+      const json=await upstream.json();
+      const data=JSON.stringify({info:json.info,data:json.data.filter(x=>x.share_license_status==='CC0'&&x.type==='Painting').map(x=>({id:x.id,title:x.title,creation_date:x.creation_date,creators:x.creators?.map(c=>({name:c.name,role:c.role})),images:{web:x.images?.web},url:x.url,share_license_status:x.share_license_status,type:x.type}))});
+      if(cache.size>=100)cache.delete(cache.keys().next().value);cache.set(key,{data,time:Date.now()});
+      res.writeHead(200,{'Content-Type':mime['.json']});return res.end(data);
+    }
+    let rel=decodeURIComponent(url.pathname).replace(/^\/+/, '')||'index.html';
+    const allowed=new Set(['index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','embeddings.json','seed.json','manifest.webmanifest','icon.svg','sw.js']);
+    if(!allowed.has(rel)){res.writeHead(404);return res.end('Not found');}
+    let body;try{body=await readFile(path.join(root,rel));}catch(e){if(e.code==='ENOENT'){res.writeHead(404);return res.end('Not found');}throw e;}
+    res.writeHead(200,{'Content-Type':mime[path.extname(rel)]||'application/octet-stream','Cache-Control':'no-cache'});res.end(req.method==='HEAD'?undefined:body);
+  }catch{res.writeHead(502,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'Temporarily unavailable'}));}
+});
+server.listen(port,host,()=>console.log('Yohaku: http://'+host+':'+port));

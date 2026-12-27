@@ -1,0 +1,18 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "yohaku_artworks_v1",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "embedding",
+          "vectorConfig": {
+            "dimension": 768,
+            "flat": {}
+          }
+        }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

@@ -1,0 +1,11 @@
+.venv-embed/
+.hf-cache/
+embedding-catalog.json
+embeddings.json.tmp
+__pycache__/
+
+*-firebase-adminsdk-*.json
+service-account*.json
+.env
+embeddings.json
+gha-creds-*.json
