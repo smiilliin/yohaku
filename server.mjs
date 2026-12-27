@@ -66,7 +66,7 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':mime['.json']});return res.end(data);
     }
     let rel=decodeURIComponent(url.pathname).replace(/^\/+/, '')||'index.html';
-    const allowed=new Set(['index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','embeddings.json','seed.json','manifest.webmanifest','icon.svg','sw.js']);
+    const allowed=new Set(['index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','embeddings.json','seed.json','manifest.webmanifest','icon.svg','sw.js']);
     if(!allowed.has(rel)){res.writeHead(404);return res.end('Not found');}
     let body;try{body=await readFile(path.join(root,rel));}catch(e){if(e.code==='ENOENT'){res.writeHead(404);return res.end('Not found');}throw e;}
     res.writeHead(200,{'Content-Type':mime[path.extname(rel)]||'application/octet-stream','Cache-Control':'no-cache'});res.end(req.method==='HEAD'?undefined:body);
