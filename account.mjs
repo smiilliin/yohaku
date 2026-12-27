@@ -1,5 +1,6 @@
 // Client-only Google sign-in and private, per-UID Firestore preferences.
 import {artistKey,safeURL} from './data.mjs';
+import {HOSTED} from './runtime.mjs';
 const SDK='https://www.gstatic.com/firebasejs/13.5.1/';
 export function cleanArtwork(a){
  const id=String(a?.id??''),image=safeURL(a?.image,['openaccess-cdn.clevelandart.org']),source=safeURL(a?.source,['clevelandart.org','www.clevelandart.org']);
@@ -16,7 +17,7 @@ export async function accountSession({onState,onData,guestData,onError}){
  const readLikes=snap=>Object.fromEntries(snap.docs.map(d=>cleanArtwork(d.data().art)).filter(Boolean).map(a=>[a.id,a]));
  const readFollows=snap=>Object.fromEntries(snap.docs.map(d=>d.data().name).filter(n=>typeof n==='string'&&artistKey(n)).map(n=>[artistKey(n),{name:n}]));
  const emit=()=>onData({...maps.likes},{...maps.follows});
- const configResponse=await fetch('/api/user-config',{cache:'no-store'});
+ const configResponse=await fetch(HOSTED?'./user-config.json':'/api/user-config',{cache:'no-store'});
  if(!configResponse.ok){state('unconfigured');return null;}
  const cfg=await configResponse.json();
  if(!cfg.projectId||cfg.projectId==='yohaku-2964c'||!cfg.apiKey||!cfg.authDomain||!cfg.appId){state('unconfigured');return null;}

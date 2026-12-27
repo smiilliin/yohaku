@@ -11,3 +11,7 @@ embeddings.json
 gha-creds-*.json
 
 firebase.user-config.json
+
+hosting-public/
+.firebase/
+firebase-debug.log

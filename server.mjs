@@ -80,7 +80,7 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':mime['.json']});return res.end(data);
     }
     let rel=decodeURIComponent(url.pathname).replace(/^\/+/, '')||'index.html';
-    const allowed=new Set(['index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','view-history.mjs','embeddings.json','seed.json','print-seed.json','manifest.webmanifest','icon.svg','icon-192.png','icon-512.png','icon-180.png','sw.js']);
+    const allowed=new Set(['index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','view-history.mjs','runtime.mjs','hosting-catalog.mjs','embeddings.json','seed.json','print-seed.json','manifest.webmanifest','icon.svg','icon-192.png','icon-512.png','icon-180.png','sw.js']);
     if(!allowed.has(rel)){res.writeHead(404);return res.end('Not found');}
     let body;try{body=await readFile(path.join(root,rel));}catch(e){if(e.code==='ENOENT'){res.writeHead(404);return res.end('Not found');}throw e;}
     res.writeHead(200,{'Content-Type':mime[path.extname(rel)]||'application/octet-stream','Cache-Control':'no-cache'});res.end(req.method==='HEAD'?undefined:body);

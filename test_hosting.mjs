@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {decodeVector,chooseShards} from './hosting-catalog.mjs';
+test('signed int8 embedding preserves sign and dimension',()=>{const b=Buffer.alloc(768,255);b[0]=127;const v=decodeVector(b.toString('base64'));assert.equal(v[0],127);assert.equal(v[1],-1);assert.throws(()=>decodeVector('AA=='));});
+test('anchor and followed artist shards are preferred without duplicate shards',()=>{const file=i=>'shard-0'+i+'-0123456789abcdef.json';const shards=Array.from({length:7},(_,i)=>({file:file(i),ids:[String(i)],artists:[i===2?'monet':'other']}));const x=chooseShards({shards},['1'],['Monet'],()=>0);assert.equal(x[0].file,file(1));assert.equal(x[1].file,file(2));assert.equal(new Set(x.map(y=>y.file)).size,x.length);assert.equal(x.length,5);});

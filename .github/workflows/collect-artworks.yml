@@ -41,3 +41,9 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
       - run: python firestore_worker.py --pages 2 --print-pages 1 --limit "$WORK_LIMIT" --batch 8
+      - name: Build static public catalog
+        if: vars.YOHAKU_HOSTING_ENABLED == 'true'
+        run: python export_hosting.py
+      - name: Deploy Hosting only
+        if: vars.YOHAKU_HOSTING_ENABLED == 'true'
+        run: python deploy_hosting.py

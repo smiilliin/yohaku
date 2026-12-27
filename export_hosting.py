@@ -1,0 +1,66 @@
+import argparse,base64,hashlib,json,os,shutil
+from pathlib import Path
+from firestore_common import MODEL,DIM,COLLECTION,db_client,vector_values,artist_key
+from catalog_policy import eligible,compact
+ROOT=Path(__file__).resolve().parent
+PUBLIC=ROOT/'hosting-public'
+ASSETS=('index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','view-history.mjs','hosting-catalog.mjs','seed.json','print-seed.json','manifest.webmanifest','icon.svg','icon-180.png','icon-192.png','icon-512.png','sw.js')
+def encoded(v):
+ v=vector_values(v);scale=max(abs(x) for x in v)/127
+ return base64.b64encode(bytes(round(x/scale)%256 for x in v)).decode('ascii')
+def clean_art(a):
+ # Only museum CC0 fields; exclude internal document fields and arbitrary metadata.
+ a=compact(a);a['creators']=[{'name':str(c.get('name') or '')[:200],'role':str(c.get('role') or '')[:80]} for c in a['creators']]
+ web=a['images']['web'];a['images']={'web':{k:web[k] for k in ('url','width','height') if k in web}}
+ meta=a.get('source_metadata') or {};a['source_metadata']={k:meta[k] for k in ('culture','technique','department','collection','creation_date_earliest','creation_date_latest','support_materials') if k in meta}
+ a['tags']=[x for x in a.get('tags',[]) if isinstance(x,str)]
+ return a
+def dumps(x):return json.dumps(x,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf-8')
+def export_catalog(records,target):
+ shards={};seen=set()
+ for d in records:
+  if d.get('status')!='ready' or d.get('model')!=MODEL:continue
+  a=d.get('art') or {}
+  if not eligible(a) or str(a['id']) in seen:continue
+  try:q=encoded(d['embedding'])
+  except (ValueError,TypeError,KeyError):continue
+  id=str(a['id']);seen.add(id);b=hashlib.sha256(id.encode()).hexdigest()[:2][:1]+'0'
+  shards.setdefault(b,[]).append({'art':clean_art(a),'q':q})
+ if not seen:raise RuntimeError('no real, eligible embeddings; refusing empty deploy')
+ target.mkdir(parents=True,exist_ok=True);out=[]
+ for b,items in sorted(shards.items()):
+  items.sort(key=lambda x:str(x['art']['id']));raw=dumps({'items':items});name=f'shard-{b}-{hashlib.sha256(raw).hexdigest()[:16]}.json'
+  (target/name).write_bytes(raw);out.append({'file':name,'ids':[str(x['art']['id']) for x in items],'artists':sorted({artist_key(x['art']) for x in items if artist_key(x['art'])})})
+ (target/'manifest.json').write_bytes(dumps({'version':1,'model':MODEL,'dimension':DIM,'count':len(seen),'shards':out}))
+ return len(seen)
+def public_config(cfg):
+ keys=('apiKey','authDomain','projectId','appId','messagingSenderId','storageBucket')
+ if cfg.get('projectId')!='yohaku-users' or cfg.get('authDomain')!='yohaku-users.firebaseapp.com' or not cfg.get('apiKey') or not cfg.get('appId'):raise ValueError('incorrect user Firebase web configuration')
+ return {k:cfg[k] for k in keys if isinstance(cfg.get(k),str)}
+def main():
+ from google.cloud.firestore_v1.base_query import FieldFilter
+ if os.environ.get('YOHAKU_USER_CONFIG'):
+  cfg=json.loads(os.environ['YOHAKU_USER_CONFIG'])
+ elif (ROOT/'firebase.user-config.json').is_file():
+  cfg=json.loads((ROOT/'firebase.user-config.json').read_text(encoding='utf-8'))
+ else:
+  # Public Firebase Web SDK config from the already deployed site; no secrets or user records.
+  import requests
+  r=requests.get('https://yohaku-2964c.web.app/user-config.json',timeout=20);r.raise_for_status();cfg=r.json()
+ cfg=public_config(cfg)
+ # Build into a fresh exact target; use allowlist, never copy the repository.
+ PUBLIC.mkdir(exist_ok=True)
+ for f in PUBLIC.iterdir():
+  if f.is_file() and f.name in (*ASSETS,'runtime.mjs','user-config.json'):f.unlink()
+  elif f.name=='catalog' and f.is_dir() and f.resolve().parent==PUBLIC.resolve():
+   for p in f.iterdir():
+    if p.is_file() and (p.name=='manifest.json' or p.name.startswith('shard-')):p.unlink()
+    else:raise RuntimeError(f'unexpected catalog entry: {p.name}')
+  else:raise RuntimeError(f'unexpected output entry: {f.name}')
+ for f in ASSETS:shutil.copyfile(ROOT/f,PUBLIC/f)
+ (PUBLIC/'runtime.mjs').write_text('export const HOSTED=true;\n',encoding='utf-8')
+ (PUBLIC/'user-config.json').write_bytes(dumps(cfg))
+ col=db_client().collection(COLLECTION).where(filter=FieldFilter('status','==','ready'))
+ n=export_catalog((s.to_dict() for s in col.stream()),PUBLIC/'catalog')
+ print('Exported',n,'public CC0 vectors, total bytes',sum(p.stat().st_size for p in PUBLIC.rglob('*') if p.is_file()))
+if __name__=='__main__':main()
