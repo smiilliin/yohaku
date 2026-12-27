@@ -35,3 +35,11 @@ body[data-tab="artist"] #feed{padding:18px clamp(12px,3vw,24px) 28px;gap:12px}
 .artist-bar .follow{margin:0;align-self:center}
 body[data-tab="artist"] .card{background:#20211e}
 @media(max-width:480px){body[data-tab="artists"] #feed{padding:17px 16px 24px}.artist-row{padding:13px 0}.artist-open{gap:12px}.artist-open span:not(.artist-placeholder){font-size:17px}.artist-bar h2{font-size:24px}}
+/* A brief pause before a refreshed gallery appears. */
+.refresh-indicator{position:fixed;top:calc(env(safe-area-inset-top) + 64px);left:50%;z-index:8;width:34px;height:34px;transform:translate(-50%,-7px);display:grid;place-items:center;opacity:0;pointer-events:none;background:#252621;border:1px solid #4a4940;border-radius:50%;transition:opacity .18s ease,transform .18s ease}
+.refresh-indicator span{width:17px;height:17px;border:1.5px solid #716e65;border-top-color:#e0d7c9;border-radius:50%;animation:none}
+body.refreshing .refresh-indicator{opacity:1;transform:translate(-50%,0)}
+body.refreshing .refresh-indicator span{animation:quiet-spin .77s linear infinite}
+body.refreshing #feed{opacity:.78;transition:opacity .24s ease}
+@keyframes quiet-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){body.refreshing .refresh-indicator span{animation:none;border-top-color:#e0d7c9}body.refreshing #feed{transition:none}}

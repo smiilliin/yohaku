@@ -11,11 +11,7 @@ MODEL="google/siglip2-base-patch16-224"
 API="https://openaccess-api.clevelandart.org/api/artworks/"
 TEXT=re.compile(r"\b(?:text page|blank page|calligraphy|manuscript|tuti[- ]nama|tales of a parrot|folio|page from|leaf\s+\d+)\b",re.I)
 HEAD={"User-Agent":"Yohaku research prototype/0.1"}
-def eligible(a):
-    p=urlparse(((a.get("images") or {}).get("web") or {}).get("url") or ""); s=urlparse(a.get("url") or "")
-    return a.get("id") and a.get("type")=="Painting" and a.get("share_license_status")=="CC0" and not TEXT.search(a.get("title") or "") and p.scheme=="https" and p.hostname=="openaccess-cdn.clevelandart.org" and s.scheme=="https" and s.hostname in {"clevelandart.org","www.clevelandart.org"}
-def compact(a):
-    return dict(id=a["id"],title=a.get("title"),creation_date=a.get("creation_date"),creators=[dict(name=c.get("name"),role=c.get("role")) for c in a.get("creators") or []],images={"web":a["images"]["web"]},url=a["url"],share_license_status="CC0",type="Painting")
+from catalog_policy import eligible, compact
 def atomic(path,data):
     tmp=path.with_suffix(path.suffix+".tmp");tmp.write_text(json.dumps(data,ensure_ascii=False,separators=(",",":"),allow_nan=False),encoding="utf-8");os.replace(tmp,path)
 def catalog(target):

@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {normalize} from './data.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {readFile,stat} from 'node:fs/promises';
@@ -54,19 +55,32 @@ const server=http.createServer(async(req,res)=>{
     if(url.pathname==='/api/paintings'){
       const skip=Number(url.searchParams.get('skip')||0),limit=Number(url.searchParams.get('limit')||24);
       if(!Number.isInteger(skip)||skip<0||skip>50000||!Number.isInteger(limit)||limit<1||limit>48){res.writeHead(400);return res.end('invalid pagination');}
-      const artist=(url.searchParams.get('artist')||'').trim();if(artist.length>160){res.writeHead(400);return res.end('invalid artist');} const key=skip+':'+limit+':'+artist;
+      const artist=(url.searchParams.get('artist')||'').trim(),kind=url.searchParams.get('kind')||(artist?'all':'painting');
+      if(artist.length>160||!['painting','woodblock','all'].includes(kind)){res.writeHead(400);return res.end('invalid filters');}
+      const key='art:'+kind+':'+skip+':'+limit+':'+artist;
       if(cache.has(key)&&Date.now()-cache.get(key).time<ttl){res.writeHead(200,{'Content-Type':mime['.json']});return res.end(cache.get(key).data);}
-      const u=new URL('https://openaccess-api.clevelandart.org/api/artworks/');
-      for(const [k,v] of Object.entries({cc0:1,has_image:1,type:'Painting',skip,limit}))u.searchParams.set(k,v);
-      if(artist)u.searchParams.set('artists',artist); const upstream=await fetch(u,{signal:AbortSignal.timeout(12000),headers:{Accept:'application/json','User-Agent':'Yohaku/0.1 prototype'}});
-      if(!upstream.ok)throw Error('museum unavailable');
-      const json=await upstream.json();
-      const data=JSON.stringify({info:json.info,data:json.data.filter(x=>x.share_license_status==='CC0'&&x.type==='Painting').map(x=>({id:x.id,title:x.title,creation_date:x.creation_date,creators:x.creators?.map(c=>({name:c.name,role:c.role})),images:{web:x.images?.web},url:x.url,share_license_status:x.share_license_status,type:x.type}))});
+      async function page(type,offset,count){
+       const u=new URL('https://openaccess-api.clevelandart.org/api/artworks/');
+       for(const [k,v] of Object.entries({cc0:1,has_image:1,type:type==='painting'?'Painting':'Print',skip:offset,limit:Math.max(1,count)}))u.searchParams.set(k,v);
+       if(type==='woodblock'){u.searchParams.set('department','Japanese Art');u.searchParams.set('technique','woodblock');}
+       if(artist)u.searchParams.set('artists',artist);
+       const upstream=await fetch(u,{signal:AbortSignal.timeout(12000),headers:{Accept:'application/json','User-Agent':'Yohaku/0.1 prototype'}});
+       if(!upstream.ok)throw Error('museum unavailable');
+       return upstream.json();
+      }
+      let raw,total;
+      if(kind==='all'){
+       const a=await page('painting',skip,limit),n=Number(a.info.total)||0;
+       const slice=skip<n?a.data:[], remaining=limit-slice.length;
+       const b=await page('woodblock',Math.max(0,skip-n),remaining);
+       raw=[...slice,...(remaining>0?b.data.slice(0,remaining):[])];total=n+(Number(b.info.total)||0);
+      }else{const j=await page(kind,skip,limit);raw=j.data;total=Number(j.info.total)||0;}
+      const data=JSON.stringify({info:{total},data:raw.filter(normalize).map(x=>({id:x.id,title:x.title,creation_date:x.creation_date,creators:x.creators?.map(c=>({name:c.name,role:c.role})),images:{web:x.images?.web},url:x.url,share_license_status:x.share_license_status,type:x.type,department:x.department,technique:x.technique,culture:x.culture}))});
       if(cache.size>=100)cache.delete(cache.keys().next().value);cache.set(key,{data,time:Date.now()});
       res.writeHead(200,{'Content-Type':mime['.json']});return res.end(data);
     }
     let rel=decodeURIComponent(url.pathname).replace(/^\/+/, '')||'index.html';
-    const allowed=new Set(['index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','embeddings.json','seed.json','manifest.webmanifest','icon.svg','sw.js']);
+    const allowed=new Set(['index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','embeddings.json','seed.json','print-seed.json','manifest.webmanifest','icon.svg','sw.js']);
     if(!allowed.has(rel)){res.writeHead(404);return res.end('Not found');}
     let body;try{body=await readFile(path.join(root,rel));}catch(e){if(e.code==='ENOENT'){res.writeHead(404);return res.end('Not found');}throw e;}
     res.writeHead(200,{'Content-Type':mime[path.extname(rel)]||'application/octet-stream','Cache-Control':'no-cache'});res.end(req.method==='HEAD'?undefined:body);

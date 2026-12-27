@@ -42,7 +42,7 @@ def ready_fields(art, values, sha):
     from google.cloud.firestore_v1.vector import Vector
     from google.cloud import firestore
     return dict(art=art, embedding=Vector(vector_values(values)), image_sha256=sha,
-                model=MODEL, status="ready", priority=False, artistKey=artist_key(art), tags=art.get("tags",[]),
+                model=MODEL, status="ready", priority=False, woodblockPending=False, artistKey=artist_key(art), tags=art.get("tags",[]),
                 sampleKey=sample_key(doc_id(art)), updatedAt=firestore.SERVER_TIMESTAMP)
 
 def source_metadata(record):
@@ -59,7 +59,7 @@ def metadata_tags(meta):
     technique = str(meta.get("technique") or "").lower()
     for word,tag in (("oil","oil"),("watercolor","watercolor"),("watercolour","watercolor"),
                      ("ink","ink"),("tempera","tempera"),("gouache","gouache"),("acrylic","acrylic"),
-                     ("pastel","pastel"),("fresco","fresco")):
+                     ("pastel","pastel"),("fresco","fresco"),("woodblock","woodblock")):
         if word in technique: tags.add("medium:"+tag)
     for key in ("department","collection"):
         value=meta.get(key)

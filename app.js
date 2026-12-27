@@ -1,8 +1,8 @@
 import {shuffle,normalize,unique,artistKey} from './data.mjs';
 import {attachArtworkGestures} from './gestures.mjs';
-import {makeIndex,recommendBatch,artistQuery} from './recommendation.mjs';
+import {makeIndex,recommendBatch,artistQuery,isUkiyoeQuery} from './recommendation.mjs';
 import {accountSession} from './account.mjs';
-import {captureView,restoreScroll,artistBackLabel} from './navigation.mjs';
+import {captureView,restoreScroll,artistBackLabel,animateTop} from './navigation.mjs';
 const el=id=>document.getElementById(id),feed=el('feed'),status=el('status'),more=el('more'),main=el('scroll-area'),pull=el('pull');
 function loadLocal(key,fallback){try{return JSON.parse(localStorage.getItem(key))??fallback;}catch{return fallback;}}
 function writeLocal(key,data){try{localStorage.setItem(key,JSON.stringify(data));}catch{}}
@@ -15,7 +15,7 @@ function accountError(){el('announce').textContent='계정 동기화에 실패�
 function accountState({phase,displayName}){accountPhase=phase;accountName=displayName;el('account-button').dataset.signedIn=String(phase==='signed-in');el('account-button').setAttribute('aria-label',phase==='signed-in'?'계정':'Google 로그인');renderAccount();}
 function renderAccount(){const b=el('account-action');b.disabled=['loading','unconfigured'].includes(accountPhase)||!account;const signed=['signed-in','error'].includes(accountPhase);b.textContent=signed?'로그아웃':'Google로 로그인';el('account-message').textContent=accountPhase==='unconfigured'?'계정 기능을 연결하는 중이에요. 지금은 기기 내 저장을 이용해요.':accountPhase==='loading'?'계정 정보를 불러오고 있어요.':signed?(accountName||'Google 계정')+(accountPhase==='error'?' · 동기화 실패':' · 좋아요와 관심 작가가 동기화돼요.'):'Google 로그인 시 이 기기의 좋아요와 관심 작가를 계정에 추가해요.';}
 function applyAccountData(l,f){if(l===null){liked=guestLikes;followed=guestFollows;}else{liked=l;followed=f;}updateLikes();updateFollows();if(tab==='collection')renderCollection();else if(tab==='artists'&&!searchQuery)renderArtists();if(accountPhase==='signed-in')queueRecentLikes();}
-const PAGE=24,BATCH=6;let total=3964;const known=new Map();let recommendation=null,searchQuery='',searchResults=[],searchGeneration=0,searchController=null,searchTimer=null;
+const PAGE=24,BATCH=6;let total=3964,printTotal=601;const known=new Map();let recommendation=null,searchQuery='',searchResults=[],searchGeneration=0,searchController=null,searchTimer=null;
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
 new ResizeObserver(()=>document.documentElement.style.setProperty('--feed-height',main.clientHeight+'px')).observe(main);
 function remember(arts){for(const a of arts)known.set(a.id,a);return arts;}
@@ -41,34 +41,35 @@ function drawSearch(results,message=''){const list=el('artist-result-list');if(!
 async function searchArtists(q){
  const token=++searchGeneration;searchController?.abort();searchController=new AbortController();searchQuery=q.trim();
  if(tab!=='artists')return;if(!searchQuery){searchResults=[];drawSearch(Object.values(followed).reverse(),Object.keys(followed).length?'':'관심 있는 작가를 검색해 보세요.');return;}
- const local=localMatches(searchQuery);searchResults=local;drawSearch(local,'검색 중…');if(searchQuery.length<2)return;
+ if(isUkiyoeQuery(searchQuery)){searchResults=['Katsushika Hokusai','Utagawa Hiroshige','Kitagawa Utamaro'].map(name=>({name,info:'浮世絵 · Ukiyo-e'}));drawSearch(searchResults);return;} const local=localMatches(searchQuery);searchResults=local;drawSearch(local,'검색 중…');if(searchQuery.length<2)return;
  try{const u=new URL('/api/artists',location.origin);u.searchParams.set('name',artistQuery(searchQuery));const r=await fetch(u,{signal:searchController.signal});if(!r.ok)throw Error('artist search');const j=await r.json();if(token!==searchGeneration||tab!=='artists')return;const results=new Map(local.map(x=>[artistKey(x.name),x]));for(const c of j.data||[]){const key=artistKey(c.name);if(key&&!results.has(key))results.set(key,{name:c.name,info:[c.nationality,c.birth_year&&c.death_year?c.birth_year+'–'+c.death_year:''].filter(Boolean).join(' · ')});}searchResults=[...results.values()].slice(0,40);drawSearch(searchResults);}
  catch(e){if(e.name!=='AbortError'&&token===searchGeneration&&tab==='artists')drawSearch(local,'미술관 연결이 불안정해요. 현재 확보한 작가만 표시합니다.');}
 }
 function renderArtists(){feed.replaceChildren();status.textContent='';more.hidden=true;const form=node('form',null,'artist-search'),input=node('input');input.type='search';input.placeholder='작가 이름 검색';input.setAttribute('aria-label','작가 이름 검색');input.autocomplete='off';input.value=searchQuery;const b=node('button','검색');b.type='submit';form.append(input,b);form.addEventListener('submit',e=>{e.preventDefault();clearTimeout(searchTimer);searchArtists(input.value);});input.addEventListener('input',()=>{searchQuery=input.value;clearTimeout(searchTimer);searchTimer=setTimeout(()=>searchArtists(input.value),300);});const list=node('div');list.id='artist-result-list';feed.append(form,list);if(searchQuery){drawSearch(searchResults);searchArtists(searchQuery);}else drawSearch(Object.values(followed).reverse(),Object.keys(followed).length?'':'관심 있는 작가를 검색해 보세요.');}
 function selectTab(next){tab=next;document.body.dataset.tab=tab;for(const b of document.querySelectorAll('.tab')){const yes=b.dataset.tab===tab||(tab==='artist'&&b.dataset.tab==='artists');b.classList.toggle('active',yes);if(yes)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}}
-let artistReturn=null,restoringView=false;
+let artistReturn=null,restoringView=false,refreshing=false,refreshTicket=0;
 function setTab(next){
+ if(next!=='discover')cancelRefresh();
  if(tab==='artist'){artistReturn=null;if(history.state?.yohakuArtist)history.replaceState({yohakuBase:true},'');}
  artistGeneration++;activeArtist=null;searchController?.abort();clearTimeout(searchTimer);
- if(next==='discover'){selectTab('discover');reset();return;}
+ if(next==='discover'){const wasDiscover=tab==='discover';selectTab('discover');if(!wasDiscover){feed.replaceChildren();main.scrollTop=0;}refreshDiscover(wasDiscover);return;}
  selectTab(next);state?.controller.abort();if(tab==='collection')renderCollection();else renderArtists();main.scrollTop=0;
 }
 function restoreArtistOrigin(){
  const saved=artistReturn;artistReturn=null;artistGeneration++;activeArtist=null;searchController?.abort();clearTimeout(searchTimer);
  if(!saved){setTab('artists');return;}
- restoringView=true;selectTab(saved.tab);
+ const interrupted=Boolean(saved.state?.loading);restoringView=true;selectTab(saved.tab);
  if(saved.tab==='discover'&&saved.state){generation++;state=saved.state;state.controller=new AbortController();state.loading=false;}
  feed.replaceChildren(...saved.nodes);status.textContent=saved.status;more.hidden=saved.moreHidden;
  if(saved.tab==='artists'&&!searchQuery)renderArtists();
  if(saved.tab==='collection')renderCollection();
  updateLikes();updateFollows();
- restoreScroll(main,feed,saved,()=>{restoringView=false;});
+ restoreScroll(main,feed,saved,()=>{restoringView=false;if(tab==='discover'&&interrupted){status.textContent='';loadMore();}});
 }
 function artistBack(){if(history.state?.yohakuArtist)history.back();else restoreArtistOrigin();}
 window.addEventListener('popstate',e=>{if(e.state?.yohakuArtist&&e.state.name){if(tab!=='artist')openArtist(e.state.name,true);}else if(tab==='artist'&&artistReturn)restoreArtistOrigin();});
 async function openArtist(name,fromHistory=false){
- if(!artistKey(name)||tab==='artist'&&artistKey(activeArtist?.name)===artistKey(name))return;
+ if(!artistKey(name)||refreshing||tab==='artist'&&artistKey(activeArtist?.name)===artistKey(name))return;
  if(tab!=='artist'){
    artistReturn=captureView({tab,main,feed,state,status,more});
    if(tab==='discover'){generation++;state?.controller.abort();}
@@ -76,9 +77,9 @@ async function openArtist(name,fromHistory=false){
  }else if(history.state?.yohakuArtist)history.replaceState({yohakuArtist:true,name},'');
  searchController?.abort();clearTimeout(searchTimer);state?.controller.abort();const token=++artistGeneration;selectTab('artist');activeArtist={name,skip:0,total:Infinity,seen:new Set(),loading:false,done:false,token};feed.replaceChildren();status.textContent='';more.hidden=true;main.scrollTop=0;const bar=node('div',null,'artist-bar'),back=node('button',artistBackLabel(artistReturn?.tab),'artist-back'),h=node('h2',name);back.addEventListener('click',artistBack);const f=node('button',followed[artistKey(name)]?'팔로잉':'＋ 팔로우','follow');f.dataset.artist=artistKey(name);f.dataset.name=name;f.setAttribute('aria-pressed',String(Boolean(followed[artistKey(name)])));f.addEventListener('click',()=>toggleFollow([...known.values()].find(a=>artistKey(a.artist)===artistKey(name))||{artist:name}));bar.append(back,h,f);feed.append(bar);const candidates=[...known.values(),...Object.values(liked),...Object.values(followed).map(x=>x.art)].filter(a=>a?.id&&a?.image&&artistKey(a.artist)===artistKey(name));for(const a of unique(candidates,activeArtist.seen))feed.append(card(a));await loadArtist();}
 async function loadArtist(){const s=activeArtist;if(tab!=='artist'||!s||s.loading||s.done)return;s.loading=true;more.hidden=true;status.textContent='작품을 가져오는 중…';try{const j=await requestPage(s.skip,undefined,s.name);if(tab!=='artist'||s.token!==artistGeneration)return;s.total=Number(j.info?.total)||0;s.skip+=PAGE;const arts=remember(j.arts.filter(a=>artistKey(a.artist)===artistKey(s.name)));for(const a of unique(arts,s.seen))feed.append(card(a));s.done=s.skip>=s.total;status.textContent=s.seen.size===0?'이 작가의 공개 작품을 찾을 수 없어요.':'';more.hidden=s.done;}catch{if(tab==='artist'&&s.token===artistGeneration){status.textContent='미술관 연결이 불안정해요. 현재 확보한 작품만 표시하고 있어요.';more.hidden=false;}}finally{s.loading=false;}}
-async function requestPage(skip,signal,artist){const u=new URL('/api/paintings',location.origin);u.searchParams.set('skip',skip);u.searchParams.set('limit',PAGE);if(artist)u.searchParams.set('artist',artist);const r=await fetch(u,{signal});if(!r.ok)throw Error('museum unavailable');const j=await r.json();if(!Array.isArray(j.data))throw Error('invalid response');return {info:j.info,arts:j.data.map(normalize).filter(Boolean)};}
-function pageOffsets(){return shuffle(Array.from({length:Math.ceil(total/PAGE)},(_,i)=>i*PAGE));}
-async function loadMore(){if(restoringView||tab!=='discover'||!state||state.loading)return;const s=state,g=generation;s.loading=true;more.hidden=true;status.textContent='';try{if(s.pool.length<BATCH&&s.cloud&&(s.cloudTries||0)<8){s.cloudTries=(s.cloudTries||0)+1;await refreshIndex(g,true);}if(s.pool.length<BATCH&&!s.failed&&s.offsets.length){if(!s.pool.length)status.textContent='그림을 가져오는 중…';for(let attempts=0;s.pool.length<BATCH&&s.offsets.length&&attempts<3;attempts++){const j=await requestPage(s.offsets.shift(),s.controller.signal);if(g!==generation||tab!=='discover')return;total=Number(j.info?.total)||total;s.pool.push(...unique(shuffle(remember(j.arts)),s.seen));}}}catch(e){if(e.name!=='AbortError')s.failed=true;}finally{if(g!==generation)return;s.loading=false;}if(tab!=='discover')return;const batch=recommendBatch(s.pool,BATCH,{index:recommendation,liked:Object.values(liked),followed:Object.values(followed).map(x=>x.name),recent:s.shown,previous,cursor:s.cursor||0});s.cursor=(s.cursor||0)+batch.length;const removed=new Set(batch.map(a=>a.id));s.pool=s.pool.filter(a=>!removed.has(a.id));for(const a of batch){s.shown.push(a);feed.append(card(a));}status.textContent='';if(!s.pool.length&&(s.failed||!s.offsets.length)){status.textContent=s.failed?'미술관 연결이 불안정해요. 맨 위에서 당겨 새로고침하세요.':'새로운 작품을 보려면 맨 위에서 당겨주세요.';more.hidden=true;}else{more.hidden=false;}}
+async function requestPage(skip,signal,artist,kind){const u=new URL('/api/paintings',location.origin);u.searchParams.set('skip',skip);u.searchParams.set('limit',PAGE);if(artist)u.searchParams.set('artist',artist);if(kind)u.searchParams.set('kind',kind);const r=await fetch(u,{signal});if(!r.ok)throw Error('museum unavailable');const j=await r.json();if(!Array.isArray(j.data))throw Error('invalid response');return {info:j.info,arts:j.data.map(normalize).filter(Boolean)};}
+function pageOffsets(){return shuffle([...Array.from({length:Math.ceil(total/PAGE)},(_,i)=>({skip:i*PAGE,kind:'painting'})),...Array.from({length:Math.ceil(printTotal/PAGE)},(_,i)=>({skip:i*PAGE,kind:'woodblock'}))]);}
+async function loadMore(){if(refreshing||restoringView||tab!=='discover'||!state||state.loading)return;const s=state,g=generation;s.loading=true;more.hidden=true;status.textContent='';try{if(s.pool.length<BATCH&&s.cloud&&(s.cloudTries||0)<8){s.cloudTries=(s.cloudTries||0)+1;await refreshIndex(g,true);}if(s.pool.length<BATCH&&!s.failed&&s.offsets.length){if(!s.pool.length)status.textContent='그림을 가져오는 중…';for(let attempts=0;s.pool.length<BATCH&&s.offsets.length&&attempts<3;attempts++){const page=s.offsets.shift();const j=await requestPage(page.skip,s.controller.signal,undefined,page.kind);if(g!==generation||tab!=='discover')return;if(page.kind==='woodblock')printTotal=Number(j.info?.total)||printTotal;else total=Number(j.info?.total)||total;s.pool.push(...unique(shuffle(remember(j.arts)),s.seen));}}}catch(e){if(e.name!=='AbortError')s.failed=true;}finally{if(g!==generation)return;s.loading=false;}if(tab!=='discover')return;const batch=recommendBatch(s.pool,BATCH,{index:recommendation,liked:Object.values(liked),followed:Object.values(followed).map(x=>x.name),recent:s.shown,previous,cursor:s.cursor||0});s.cursor=(s.cursor||0)+batch.length;const removed=new Set(batch.map(a=>a.id));s.pool=s.pool.filter(a=>!removed.has(a.id));for(const a of batch){s.shown.push(a);feed.append(card(a));}status.textContent='';if(!s.pool.length&&(s.failed||!s.offsets.length)){status.textContent=s.failed?'미술관 연결이 불안정해요. 맨 위에서 당겨 새로고침하세요.':'새로운 작품을 보려면 맨 위에서 당겨주세요.';more.hidden=true;}else{more.hidden=false;}}
 async function refreshIndex(expected,cloudOnly=false){
  const s=state;if(!s||expected!==generation)return;
  let next=null;
@@ -98,17 +99,34 @@ async function refreshIndex(expected,cloudOnly=false){
  }else recommendation=next;
  remember(next.arts);s.pool.push(...unique(shuffle(next.arts),s.seen));
 }
+function cancelRefresh(){
+ if(!refreshing)return;refreshTicket++;refreshing=false;document.body.classList.remove('refreshing');main.style.scrollSnapType='';
+}
+async function refreshDiscover(animate=true){
+ if(refreshing||tab!=='discover')return;
+ refreshing=true;const ticket=++refreshTicket;const valid=()=>ticket===refreshTicket&&tab==='discover';
+ generation++;state?.controller.abort();if(state)state.loading=false;
+ document.body.classList.add('refreshing');el('announce').textContent='새 작품을 불러오는 중';
+ main.style.scrollSnapType='none';
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const delay=new Promise(resolve=>setTimeout(resolve,reduced?300:620));
+ await animateTop(main,animate&&!reduced?420:0,valid);
+ await delay;
+ if(!valid())return;
+ refreshing=false;document.body.classList.remove('refreshing');main.style.scrollSnapType='';
+ reset();
+}
 function reset(){if(tab!=='discover')return;state?.controller.abort();generation++;previous=new Set(state?.shown.map(a=>a.id)||[]);const order=shuffle(unique([...seed,...(recommendation?.arts??[])])),pool=[...order.filter(a=>!previous.has(a.id)),...order.filter(a=>previous.has(a.id))];state={pool,seen:new Set(pool.map(a=>a.id)),shown:[],offsets:pageOffsets(),controller:new AbortController(),loading:false,failed:false,cursor:0};feed.replaceChildren();status.textContent='';main.scrollTop=0;loadMore();refreshIndex(generation);el('announce').textContent='새로운 작품을 불러왔어요';}
 let pullStart=null,pullDistance=0;const THRESHOLD=76;
 function startPull(x,y){pullStart=tab==='discover'&&main.scrollTop<=2?{x,y}:null;pullDistance=0;}
 function movePull(x,y){if(!pullStart)return false;const dx=x-pullStart.x,dy=y-pullStart.y;if(dy<-10||Math.abs(dx)>Math.max(20,dy)){pullStart=null;pull.classList.remove('active','ready');return false;}if(dy>12){pullDistance=dy;pull.classList.add('active');pull.classList.toggle('ready',dy>=THRESHOLD);pull.style.transform='translate(-50%, '+Math.min(42,(dy-12)*.35)+'px)';return true;}return false;}
-function endPull(){const go=pullDistance>=THRESHOLD&&pullStart&&tab==='discover';pullStart=null;pullDistance=0;pull.classList.remove('active','ready');pull.style.transform='';if(go)reset();}
+function endPull(){const go=pullDistance>=THRESHOLD&&pullStart&&tab==='discover';pullStart=null;pullDistance=0;pull.classList.remove('active','ready');pull.style.transform='';if(go)refreshDiscover(false);}
 main.addEventListener('touchstart',e=>{if(e.defaultPrevented||e.target.closest('.zoomed')){pullStart=null;return;}if(e.touches.length===1)startPull(e.touches[0].clientX,e.touches[0].clientY);else pullStart=null;},{passive:true});main.addEventListener('touchmove',e=>{if(e.defaultPrevented||e.target.closest('.zoomed')){pullStart=null;endPull();return;}if(e.touches.length===1&&movePull(e.touches[0].clientX,e.touches[0].clientY)&&e.cancelable)e.preventDefault();},{passive:false});main.addEventListener('touchend',endPull,{passive:true});main.addEventListener('touchcancel',()=>{pullStart=null;endPull();},{passive:true});
 main.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button===0&&!e.target.closest('.zoomed'))startPull(e.clientX,e.clientY);});main.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'&&e.buttons===1&&!e.target.closest('.zoomed'))movePull(e.clientX,e.clientY);});main.addEventListener('pointerup',e=>{if(e.pointerType==='mouse')endPull();});main.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'){pullStart=null;endPull();}});
-let ticking=false;main.addEventListener('scroll',()=>{if(ticking||restoringView)return;ticking=true;requestAnimationFrame(()=>{ticking=false;if(main.scrollHeight-main.scrollTop-main.clientHeight<2.5*main.clientHeight){if(tab==='discover')loadMore();else if(tab==='artist')loadArtist();}});},{passive:true});
-document.addEventListener('keydown',e=>{if(tab!=='discover'||el('detail').open||e.altKey||e.ctrlKey||e.metaKey)return;if(e.key==='r'||e.key==='R'){reset();e.preventDefault();}else if(['ArrowDown','PageDown','ArrowUp','PageUp'].includes(e.key)){e.preventDefault();main.scrollBy({top:(e.key==='ArrowDown'||e.key==='PageDown'?1:-1)*main.clientHeight,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});}});
+let ticking=false;main.addEventListener('scroll',()=>{if(ticking||restoringView||refreshing)return;ticking=true;requestAnimationFrame(()=>{ticking=false;if(main.scrollHeight-main.scrollTop-main.clientHeight<2.5*main.clientHeight){if(tab==='discover')loadMore();else if(tab==='artist')loadArtist();}});},{passive:true});
+document.addEventListener('keydown',e=>{if(tab!=='discover'||el('detail').open||e.altKey||e.ctrlKey||e.metaKey)return;if(e.key==='r'||e.key==='R'){refreshDiscover(true);e.preventDefault();}else if(['ArrowDown','PageDown','ArrowUp','PageUp'].includes(e.key)){e.preventDefault();main.scrollBy({top:(e.key==='ArrowDown'||e.key==='PageDown'?1:-1)*main.clientHeight,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});}});
 el('close-detail').addEventListener('click',()=>el('detail').close());el('detail').addEventListener('click',e=>{if(e.target===el('detail'))el('detail').close();});el('home').addEventListener('click',()=>setTab('discover'));more.addEventListener('click',()=>tab==='artist'?loadArtist():loadMore());document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));
-try{const r=await fetch('./seed.json');if(r.ok){const j=await r.json();seed=remember(unique(j.data.map(normalize).filter(Boolean)));total=Number(j.info?.total)||total;}}catch{}await refreshIndex();reset();
+try{const r=await fetch('./seed.json');if(r.ok){const j=await r.json();seed=remember(unique(j.data.map(normalize).filter(Boolean)));total=Number(j.info?.total)||total;}}catch{}try{const r=await fetch('./print-seed.json');if(r.ok){const j=await r.json();seed=unique([...seed,...remember(j.data.map(normalize).filter(Boolean))]);printTotal=Number(j.info?.total)||printTotal;}}catch{}await refreshIndex();reset();
 el('account-button').addEventListener('click',()=>{renderAccount();el('account-dialog').showModal();});el('account-close').addEventListener('click',()=>el('account-dialog').close());el('account-action').addEventListener('click',async()=>{if(!account)return;try{if(['signed-in','error'].includes(accountPhase))await account.signOut();else await account.signIn();el('account-dialog').close();}catch(e){accountError();}});
 accountSession({onState:accountState,onData:applyAccountData,guestData:()=>({likes:guestLikes,follows:guestFollows}),onError:accountError}).then(a=>{account=a;renderAccount();}).catch(()=>accountState({phase:'unconfigured',displayName:''}));
 queueRecentLikes();

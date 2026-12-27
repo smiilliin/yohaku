@@ -28,4 +28,6 @@ export function recommendBatch(pool,count,{index=null,liked=[],followed=[],recen
   if(!best)break;picked.push(best);last.push(best);remaining=remaining.filter(x=>x.id!==best.id);
  }return picked;
 }
-export const artistQuery=value=>{const q=String(value||'').trim();const aliases={'모네':'Monet','반고흐':'Van Gogh','반 고흐':'Van Gogh','고흐':'Van Gogh','르누아르':'Renoir','마네':'Manet','고갱':'Gauguin','세잔':'Cezanne','렘브란트':'Rembrandt','히르젠베르크':'Hirszenberg','드가':'Degas','밀레':'Millet','베르메르':'Vermeer','클림트':'Klimt'};return aliases[q]??q;};
+export const artistQuery=value=>{const q=String(value||'').trim();const aliases={'호쿠사이':'Hokusai','가쓰시카 호쿠사이':'Hokusai','카츠시카 호쿠사이':'Hokusai','葛飾北斎':'Hokusai','히로시게':'Hiroshige','우타가와 히로시게':'Hiroshige','歌川広重':'Hiroshige','우타마로':'Utamaro','기타가와 우타마로':'Utamaro','喜多川歌麿':'Utamaro','모네':'Monet','반고흐':'Van Gogh','반 고흐':'Van Gogh','고흐':'Van Gogh','르누아르':'Renoir','마네':'Manet','고갱':'Gauguin','세잔':'Cezanne','렘브란트':'Rembrandt','히르젠베르크':'Hirszenberg','드가':'Degas','밀레':'Millet','베르메르':'Vermeer','클림트':'Klimt'};return aliases[q]??q;};
+
+export const isUkiyoeQuery=q=>/^(우키요에|浮世絵|ukiyo[- ]?e)$/i.test(String(q).trim());

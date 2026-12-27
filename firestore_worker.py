@@ -33,10 +33,10 @@ def import_local(db, file):
             imported += count
     print("imported", imported, "ready documents; existing vectors untouched", flush=True)
 
-def discover(db, pages):
+def discover(db, pages, kind="painting"):
     from build_embeddings import API, HEAD, eligible, compact, requests
     from google.cloud import firestore
-    state = db.collection(STATE).document("cma")
+    state = db.collection(STATE).document("cma" if kind=="painting" else "cma_japanese_woodblocks")
     previous = state.get().to_dict() or {}
     resume = previous.get("resumeAfter")
     if resume and resume > datetime.now(timezone.utc):
@@ -45,9 +45,18 @@ def discover(db, pages):
     offset = int(previous.get("offset", 0))
     col = db.collection(COLLECTION)
     for _ in range(pages):
-        r = requests.get(API, params=dict(cc0=1, has_image=1, type="Painting", skip=offset, limit=80),
-                         headers=HEAD, timeout=30)
-        r.raise_for_status()
+        params=dict(cc0=1,has_image=1,type="Painting" if kind=="painting" else "Print",skip=offset,limit=80)
+        if kind!="painting":params.update(department="Japanese Art",technique="woodblock")
+        params["fields"]="id,title,type,share_license_status,url,images,creators,creation_date,creation_date_earliest,creation_date_latest,culture,technique,department,collection,support_materials"
+        if kind!="painting":params["limit"]=48
+        for attempt in range(3):
+            try:
+                r=requests.get(API,params=params,headers=HEAD,timeout=(8,25))
+                r.raise_for_status()
+                break
+            except requests.RequestException:
+                if attempt==2:raise
+                time.sleep(2**attempt)
         payload = r.json()
         raw = payload["data"]
         arts = {doc_id(a):enriched_art(compact(a),a) for a in raw if eligible(a)}
@@ -56,7 +65,7 @@ def discover(db, pages):
         batch = db.batch()
         for ref in refs:
             if ref.id not in existing:
-                batch.set(ref, dict(art=arts[ref.id], tags=arts[ref.id]["tags"], status="pending", attempts=0,
+                batch.set(ref, dict(art=arts[ref.id], tags=arts[ref.id]["tags"], status="pending", woodblockPending=kind!="painting", attempts=0,
                                     discoveredAt=firestore.SERVER_TIMESTAMP))
             elif existing[ref.id].get("art",{}).get("source_metadata") != arts[ref.id]["source_metadata"]:
                 batch.set(ref,dict(art=arts[ref.id],tags=arts[ref.id]["tags"]),merge=True)
@@ -80,6 +89,14 @@ def embed(db, limit, batch_size):
     urgent = list(col.where(filter=FieldFilter("priority", "==", True)).limit(limit).stream())
     pending = [x for x in urgent if x.to_dict().get("status")=="pending"]
     seen={x.id for x in pending}
+    quota=min(limit-len(pending),max(1,(limit+3)//4))
+    if quota>0:
+        prints=col.where(filter=FieldFilter("woodblockPending","==",True)).limit(limit).stream()
+        added=0
+        for snap in prints:
+            if snap.id not in seen and snap.to_dict().get("status")=="pending":
+                pending.append(snap);seen.add(snap.id);added+=1
+                if added>=quota:break
     if len(pending)<limit:
         ordinary=col.where(filter=FieldFilter("status","==","pending")).limit(limit).stream()
         for snap in ordinary:
@@ -120,7 +137,7 @@ def embed(db, limit, batch_size):
                 if result is not None:
                     continue
                 attempts = int(record.get("attempts",0))+1
-                write.set(snap.reference, dict(attempts=attempts, priority=False if attempts>=3 else bool(record.get("priority")), status="failed" if attempts>=3 else "pending",
+                write.set(snap.reference, dict(attempts=attempts, priority=False if attempts>=3 else bool(record.get("priority")), woodblockPending=False if attempts>=3 else bool(record.get("woodblockPending")), status="failed" if attempts>=3 else "pending",
                                              updatedAt=firestore.SERVER_TIMESTAMP), merge=True)
                 failures += 1
             write.commit()
@@ -132,16 +149,18 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--import-local", action="store_true")
     p.add_argument("--pages", type=int, default=3)
+    p.add_argument("--print-pages", type=int, default=0)
     p.add_argument("--limit", type=int, default=200)
     p.add_argument("--batch", type=int, default=8)
     a = p.parse_args()
-    if not 0<=a.pages<=10 or not 0<=a.limit<=500 or not 1<=a.batch<=32:
+    if not 0<=a.pages<=10 or not 0<=a.print_pages<=10 or not 0<=a.limit<=500 or not 1<=a.batch<=32:
         p.error("limits exceeded")
     db = db_client()
     if a.import_local:
         import_local(db, ROOT/"embeddings.json")
     else:
         if a.pages: discover(db, a.pages)
+        if a.print_pages: discover(db,a.print_pages,"woodblock")
         if a.limit: embed(db, a.limit, a.batch)
 
 if __name__ == "__main__":

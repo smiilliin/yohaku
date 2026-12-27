@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {normalize} from './data.mjs';import {artistQuery,isUkiyoeQuery} from './recommendation.mjs';import {readFile} from 'node:fs/promises';
+const x={id:1,title:'Boat',type:'Print',department:'Japanese Art',technique:'color woodblock print',share_license_status:'CC0',url:'https://clevelandart.org/art/1',images:{web:{url:'https://openaccess-cdn.clevelandart.org/1/a.jpg'}}};
+test('only public Japanese woodblock prints extend paintings',()=>{assert.equal(normalize(x).id,'1');assert.equal(normalize({...x,department:'European Art'}),null);assert.equal(normalize({...x,technique:'etching'}),null);assert.equal(normalize({...x,share_license_status:'Copyrighted'}),null);});
+test('Japanese artist and ukiyo-e aliases',()=>{assert.equal(artistQuery('호쿠사이'),'Hokusai');assert.equal(artistQuery('히로시게'),'Hiroshige');assert.ok(isUkiyoeQuery('우키요에'));assert.ok(!isUkiyoeQuery('Monet'));});
+test('real woodblock print seed',async()=>{const j=JSON.parse(await readFile(new URL('./print-seed.json',import.meta.url),'utf8'));assert.ok(j.data.length>=20);assert.ok(j.data.every(x=>normalize(x)));});

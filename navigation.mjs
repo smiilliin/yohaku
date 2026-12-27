@@ -17,3 +17,20 @@ export function restoreScroll(main,feed,saved,onDone=()=>{}){
  };
  apply();requestAnimationFrame(()=>{apply();requestAnimationFrame(()=>{main.style.scrollSnapType=previousSnap;onDone();});});
 }
+
+export function easeOutCubic(t){t=Math.max(0,Math.min(t,1));return 1-Math.pow(1-t,3);}
+export function animateTop(main,duration,isCurrent=()=>true){
+ const start=main.scrollTop;
+ if(start<2||duration<=0){main.scrollTop=0;return Promise.resolve();}
+ return new Promise(resolve=>{
+  let t0;
+  function frame(t){
+   if(!isCurrent()){resolve();return;}
+   if(t0===undefined)t0=t;
+   const p=Math.min((t-t0)/duration,1);
+   main.scrollTop=start*(1-easeOutCubic(p));
+   if(p<1)requestAnimationFrame(frame);else{main.scrollTop=0;resolve();}
+  }
+  requestAnimationFrame(frame);
+ });
+}
