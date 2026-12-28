@@ -1,3 +1,4 @@
+import {discoverEligible} from './data.mjs';
 export const VIEW_TTL=90*24*60*60*1000;
 export function pruneViews(raw,now=Date.now()){
  const entries=Object.entries(raw&&typeof raw==='object'?raw:{}).filter(([id,t])=>/^(?:(?:aic|met)_)?[0-9]{1,20}$/.test(id)&&Number.isFinite(t)&&t<=now&&t>now-VIEW_TTL);
@@ -6,7 +7,7 @@ export function pruneViews(raw,now=Date.now()){
 export function rememberView(views,id,now=Date.now()){
  return pruneViews({...Object.fromEntries(views),[String(id)]:now},now);
 }
-export function freshCount(pool,views,excluded=new Set()){return pool.reduce((n,a)=>n+Number(!views.has(a.id)&&!excluded.has(a.id)),0);}
+export function freshCount(pool,views,excluded=new Set()){return pool.reduce((n,a)=>n+Number(discoverEligible(a)&&!views.has(a.id)&&!excluded.has(a.id)),0);}
 export function visibleCard(cards,root){
  let best=null,score=0;
  for(const card of cards){

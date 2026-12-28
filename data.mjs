@@ -22,6 +22,12 @@ export function normalize(record){
  const web=record.images?.web,urls=artworkURLs(record.id,web?.url,record.url);if(!urls)return null;
  return {id:String(record.id),title:record.title||'Untitled',artist:record.creators?.find(c=>c.role==='artist')?.name||record.creators?.[0]?.name||'Unknown artist',date:record.creation_date||'',...urls,width:Number(web.width)||0,height:Number(web.height)||0,license:'CC0',kind:isJapaneseWoodblock(record)?'woodblock':'painting',tags:Array.isArray(record.tags)?record.tags.filter(x=>typeof x==='string'):[],sourceMetadata:record.source_metadata??{}};
 }
+// Only Discover applies this display policy. Unknown or invalid dimensions must be
+// verified before a work can be offered in the feed; all other views keep the art.
+export function discoverEligible(art){
+ const width=Number(art?.width),height=Number(art?.height);
+ return Number.isFinite(width)&&Number.isFinite(height)&&width>0&&height>0&&width/height<=2.2&&height/width<=4;
+}
 export function unique(items,seen=new Set()){return items.filter(x=>{if(!x||seen.has(x.id))return false;seen.add(x.id);return true;});}
 export function isDoubleTap(a,b){return b.t-a.t>=0&&b.t-a.t<=340&&Math.hypot(b.x-a.x,b.y-a.y)<=32;}
 export function artistKey(name){const n=String(name||'').trim().normalize('NFKC');return n&&n.toLowerCase()!=='unknown artist'?n.toLocaleLowerCase('en-US'):'';}

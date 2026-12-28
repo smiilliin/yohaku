@@ -91,3 +91,18 @@ body[data-tab="artists"][data-search-mode="artwork"] .search-modes,body[data-tab
 .artwork-result-grid .icon-button{width:36px;height:36px}
 #artwork-search-note{padding:0 0 12px;margin:0;font-size:12px}
 #artwork-search-more{margin:20px auto 12px}
+
+/* A waiting page belongs to the gallery's scroll rhythm, not a tiny footer. */
+body[data-tab="discover"] .main{overflow-anchor:none}
+body[data-tab="discover"] .status[data-feed-phase]:not([data-feed-phase=""]){width:100%;height:var(--feed-height);min-height:210px;scroll-snap-align:start;scroll-snap-stop:always;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at center,#262723 0%,var(--paper) 67%)}
+.feed-notice{display:grid;justify-items:center;gap:14px;color:#c4c2b8;text-align:center}
+.gallery-loading-title{font-family:Georgia,"Times New Roman",serif;font-weight:400;font-size:27px;letter-spacing:-1px;color:var(--ink)}
+.gallery-loading-copy{font-size:12px;letter-spacing:.02em;color:var(--muted);margin:0;line-height:1.7}
+.gallery-mark{display:block;position:relative;width:46px;height:46px;border:1px solid #a5a39785;transform:rotate(45deg);overflow:hidden;flex:none}
+.gallery-mark:after{content:"";position:absolute;inset:7px;border:1px solid #c5bca1ba;border-right-color:transparent;border-bottom-color:transparent;animation:gallery-turn 2.4s ease-in-out infinite}
+.status[data-feed-phase="end"] .gallery-mark:after,.status[data-feed-phase="offline"] .gallery-mark:after{animation:none;border-color:#a5a39740}
+@keyframes gallery-turn{0%{transform:rotate(0);opacity:.5}50%{opacity:1}100%{transform:rotate(360deg);opacity:.5}}
+.image-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:13px;pointer-events:none;color:var(--muted)}
+.image-loading .gallery-mark{width:30px;height:30px}.image-loading .gallery-mark:after{inset:5px}
+.image-loading small{font-size:11px;letter-spacing:.02em}
+@media(prefers-reduced-motion:reduce){.gallery-mark:after{animation:none}}

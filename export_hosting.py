@@ -1,7 +1,7 @@
 import argparse,base64,hashlib,json,os,shutil
 from pathlib import Path
 from firestore_common import MODEL,DIM,COLLECTION,db_client,vector_values,artist_key
-from catalog_policy import eligible,compact
+from catalog_policy import eligible,compact,discover_allowed
 ROOT=Path(__file__).resolve().parent
 PUBLIC=ROOT/'hosting-public'
 ASSETS=('index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','view-history.mjs','hosting-catalog.mjs','museum-extra.mjs','artwork-search.mjs','aic-111436.jpg','seed.json','print-seed.json','manifest.webmanifest','icon.svg','icon-180.png','icon-192.png','icon-512.png','sw.js')
@@ -36,7 +36,7 @@ def export_catalog(records,target):
  target.mkdir(parents=True,exist_ok=True);out=[]
  for b,items in sorted(shards.items()):
   items.sort(key=lambda x:str(x['art']['id']));raw=dumps({'items':items});name=f'shard-{b}-{hashlib.sha256(raw).hexdigest()[:16]}.json'
-  (target/name).write_bytes(raw);out.append({'file':name,'ids':[str(x['art']['id']) for x in items],'artists':sorted({artist_key(x['art']) for x in items if artist_key(x['art'])})})
+  (target/name).write_bytes(raw);out.append({'file':name,'ids':[str(x['art']['id']) for x in items],'discoverIds':[str(x['art']['id']) for x in items if discover_allowed(x['art'])],'artists':sorted({artist_key(x['art']) for x in items if artist_key(x['art'])})})
  # Vector-free, immutable and allowlisted metadata for keyword search.
  search.sort(key=lambda a:str(a['id']))
  search_raw=dumps({'version':1,'items':search})

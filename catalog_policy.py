@@ -1,5 +1,5 @@
 """Shared CC0 artwork policy for painting and Japanese woodblock prints."""
-import re
+import math, re
 from urllib.parse import urlparse
 TEXT=re.compile(r"\b(?:text page|blank page|calligraphy|manuscript|tuti[- ]nama|tales of a parrot|folio|page from|leaf\s+\d+)\b",re.I)
 ID=re.compile(r"(?:(?:aic|met)_)?[0-9]{1,20}\Z")
@@ -37,6 +37,24 @@ def artwork_url_allowed(value,url):
     return False
 def eligible(a):
     return bool(a.get("id") and (a.get("type")=="Painting" or woodblock(a)) and a.get("share_license_status")=="CC0" and not TEXT.search(a.get("title") or "") and image_url_allowed(a["id"],((a.get("images") or {}).get("web") or {}).get("url") or "") and artwork_url_allowed(a["id"],a.get("url") or ""))
+def image_dimensions(a):
+    web=((a.get("images") or {}).get("web") or {})
+    try:
+        w,h=float(web.get("width",0)),float(web.get("height",0))
+        return (w,h) if math.isfinite(w) and math.isfinite(h) and w>0 and h>0 else None
+    except (TypeError,ValueError,OverflowError):return None
+
+def discover_allowed(a):
+    dims=image_dimensions(a)
+    return bool(dims and dims[0]/dims[1]<=2.2 and dims[1]/dims[0]<=4)
+
+def with_image_dimensions(a,width,height):
+    """Keep original artwork data; record actual decoded image pixel dimensions."""
+    if not isinstance(width,int) or not isinstance(height,int) or width<=0 or height<=0:
+        raise ValueError("invalid pixel dimensions")
+    images=a["images"]
+    return {**a,"images":{**images,"web":{**images["web"],"width":width,"height":height}}}
+
 def compact(a):
     out=dict(id=a["id"],title=a.get("title"),creation_date=a.get("creation_date"),creators=[dict(name=c.get("name"),role=c.get("role")) for c in a.get("creators") or []],images={"web":a["images"]["web"]},url=a["url"],share_license_status="CC0",type=a["type"])
     for k in ("department","technique","culture","source_metadata","tags","credit_line","image_provenance"):

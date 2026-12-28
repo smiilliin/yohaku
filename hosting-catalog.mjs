@@ -87,7 +87,7 @@ export function chooseShards(m,likes,artists,random=Math.random,{negative=[],exc
  const anchors=new Set([...likes.slice(0,6),...negative.slice(0,4)].map(String)),fold=n=>artistKey(n).normalize('NFD').replace(/\p{Diacritic}/gu,''),names=new Set(artists.slice(0,3).map(fold));
  const valid=m.shards.filter(s=>/^shard-[0-9a-f]{2}-[0-9a-f]{16}\.json$/.test(s.file)&&Array.isArray(s.ids)&&Array.isArray(s.artists));
  const preferred=valid.filter(s=>s.ids.some(id=>anchors.has(id)));
- const unseen=s=>s.ids.some(id=>!excluded.has(String(id)));
+ const unseen=s=>(Array.isArray(s.discoverIds)?s.discoverIds:s.ids).some(id=>!excluded.has(String(id)));
  const follows=shuffle(valid.filter(s=>unseen(s)&&s.artists.some(a=>names.has(fold(a)))&&!preferred.includes(s)),random).slice(0,2);
  const randoms=shuffle(valid.filter(s=>unseen(s)&&!preferred.includes(s)&&!follows.includes(s)),random).slice(0,3);
  return [...preferred,...follows,...randoms];
@@ -98,10 +98,12 @@ export async function hostedCandidates(likes,artists,signal,options={}){
   if(!cache.has(s.file))cache.set(s.file,json('./catalog/'+s.file).catch(e=>{cache.delete(s.file);throw e;}));return cache.get(s.file);
  }));
  if(signal?.aborted)throw new DOMException('aborted','AbortError');
+ const failures=all.filter(r=>r.status==='rejected');
+ if(selected.length&&failures.length===selected.length)throw failures[0].reason;
  const items=[];
  for(const r of all)if(r.status==='fulfilled'&&Array.isArray(r.value.items))for(const item of r.value.items){
   try{if(normalize(item.art))items.push({art:item.art,vector:decodeVector(item.q)});}catch{}
  }
- return {version:1,dimension:DIM,model:MODEL,items};
+ return {version:1,dimension:DIM,model:MODEL,items,partialFailure:failures.length>0};
 }
 export {HOSTED};

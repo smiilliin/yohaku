@@ -1,7 +1,7 @@
-import {shuffle,normalize,unique,artistKey} from './data.mjs';
+import {shuffle,normalize,unique,artistKey,discoverEligible} from './data.mjs';
 import {attachArtworkGestures} from './gestures.mjs';
 import {makeIndex,recommendBatch,artistQuery,isUkiyoeQuery,artistMatchKey,pruneNegatives,effectiveNegatives} from './recommendation.mjs';
-import {pruneViews,rememberView,freshCount,visibleCard} from './view-history.mjs';
+import {pruneViews,rememberView,visibleCard} from './view-history.mjs';
 import {HOSTED,museumArtists,museumPage,hostedCandidates} from './hosting-catalog.mjs';
 import {accountSession} from './account.mjs?v=17';
 import {extraArtistPage,extraArtists} from './museum-extra.mjs';
@@ -62,7 +62,16 @@ function updateFollows(){for(const b of document.querySelectorAll('.follow')){co
 function like(art,item,force=false){if(accountPhase==='loading'||accountPhase==='error')return;const was=Boolean(liked[art.id]);if(was&&!force)delete liked[art.id];else liked[art.id]=art;if(accountPhase==='signed-in'){if(was!==Boolean(liked[art.id]))account.setLike(art,Boolean(liked[art.id])).catch(accountError);}else{guestLikes=liked;writeLocal('yohaku:likes:v1',liked);}if(!was&&liked[art.id])requestPriority(art.id);updateLikes();el('announce').textContent=liked[art.id]?'좋아요 표시됨':'좋아요 취소됨';if(liked[art.id]&&item){const f=item.querySelector('.heart-flash');f.classList.remove('show');void f.offsetWidth;f.classList.add('show');}if(tab==='collection'&&!liked[art.id])renderCollection();}
 function toggleFollow(art){if(accountPhase==='loading'||accountPhase==='error')return;const key=followKey(art.artist);if(!key)return;const storedName=followed[key]?.name||art.artist;if(followed[key])delete followed[key];else followed[key]={name:art.artist,art};if(accountPhase==='signed-in')account.setFollow(storedName,Boolean(followed[key])).catch(accountError);else{guestFollows=followed;writeLocal('yohaku:artists:v1',followed);}updateFollows();el('announce').textContent=followed[key]?art.artist+' 팔로우':'팔로우 취소';if(tab==='artists'&&searchMode==='artist'&&!searchQuery)renderArtists();}
 function detail(art){const d=el('detail-content');d.replaceChildren();const img=node('img');img.src=art.image;img.alt=art.title;d.append(img,node('h2',art.title),node('p',[art.artist,art.date].filter(Boolean).join(' · ')),node('p',art.museum+' · CC0'));const a=node('a','미술관 원본 정보 보기');a.href=art.source;a.target='_blank';a.rel='noopener noreferrer';d.append(a);el('detail').showModal();}
-function card(art,{large=false}={}){const item=el('art-template').content.firstElementChild.cloneNode(true),img=item.querySelector('.painting'),amb=item.querySelector('.ambient-image'),surface=item.querySelector('.art-image');item.dataset.id=art.id;img.addEventListener('load',scheduleView,{once:true});img.src=art.image;img.alt=art.title+' — '+art.artist;amb.src=art.image;const grid=!large&&(['artist','collection'].includes(tab)||(tab==='artists'&&searchMode==='artwork'));surface.setAttribute('aria-label',art.title+(grid?' — 크게 보기':' — 두 번 눌러 좋아요, 두 손가락으로 확대'));img.addEventListener('error',()=>{img.style.visibility='hidden';amb.style.visibility='hidden';item.querySelector('.image-error').hidden=false;},{once:true});if(grid)surface.addEventListener('click',()=>openViewer(art.id));else attachArtworkGestures(surface,img,item.querySelector('.zoom-reset'),()=>like(art,item,true));
+function card(art,{large=false}={}){const item=el('art-template').content.firstElementChild.cloneNode(true),img=item.querySelector('.painting'),amb=item.querySelector('.ambient-image'),surface=item.querySelector('.art-image');
+ item.dataset.id=art.id;const indicator=item.querySelector('.image-loading'),error=item.querySelector('.image-error');let attempts=0,timer=0;
+ const loadImage=()=>{indicator.hidden=false;error.hidden=true;img.style.visibility='';amb.style.visibility='';surface.setAttribute('aria-busy','true');img.src=art.image;amb.src=art.image;};
+ img.addEventListener('load',()=>{clearTimeout(timer);indicator.hidden=true;error.hidden=true;surface.setAttribute('aria-busy','false');scheduleView();});
+ img.addEventListener('error',()=>{img.style.visibility='hidden';amb.style.visibility='hidden';
+  if(attempts<2){const delay=attempts++===0?2500:6500;indicator.querySelector('small').textContent='다시 불러오는 중';timer=setTimeout(()=>{if(item.isConnected){img.removeAttribute('src');amb.removeAttribute('src');loadImage();}},delay);}
+  else{indicator.hidden=true;error.hidden=false;surface.setAttribute('aria-busy','false');}
+ });
+ img.alt=art.title+' — '+art.artist;loadImage();
+ const grid=!large&&(['artist','collection'].includes(tab)||(tab==='artists'&&searchMode==='artwork'));surface.setAttribute('aria-label',art.title+(grid?' — 크게 보기':' — 두 번 눌러 좋아요, 두 손가락으로 확대'));if(grid)surface.addEventListener('click',()=>openViewer(art.id));else attachArtworkGestures(surface,img,item.querySelector('.zoom-reset'),()=>like(art,item,true));
  item.querySelector('h2').textContent=art.title;item.querySelector('.caption-title').addEventListener('click',()=>detail(art));const artist=item.querySelector('.artist-name');artist.textContent=art.artist;artist.disabled=!artistKey(art.artist);artist.addEventListener('click',()=>{if(large&&viewer.open)closeViewer(()=>openArtist(art.artist));else openArtist(art.artist);});item.querySelector('.art-date').textContent=art.date?' · '+art.date:'';
  const f=item.querySelector('.follow'),key=followKey(art.artist);f.hidden=!key;f.dataset.artist=key;f.dataset.name=art.artist;f.setAttribute('aria-pressed',String(Boolean(followed[key])));f.setAttribute('aria-label',art.artist+(followed[key]?' 팔로우 취소':' 팔로우'));f.textContent=followed[key]?'팔로잉':'＋ 팔로우';f.addEventListener('click',()=>toggleFollow(art));
  const b=item.querySelector('.like');b.dataset.id=art.id;b.setAttribute('aria-pressed',String(Boolean(liked[art.id])));b.setAttribute('aria-label',liked[art.id]?'좋아요 취소':'좋아요');b.addEventListener('click',()=>like(art,item));const less=item.querySelector('.less-recommend');less.dataset.id=art.id;less.disabled=['loading','error'].includes(accountPhase);less.hidden=tab!=='discover'||large;less.setAttribute('aria-pressed',String(Boolean(negative[art.id])));less.setAttribute('aria-label',negative[art.id]?'\ucd94\ucc9c \uc904\uc774\uae30 \ucde8\uc18c':'\uc774 \uc791\ud488 \ub35c \ucd94\ucc9c\ud558\uae30');less.title=less.getAttribute('aria-label');less.addEventListener('click',()=>askLess(art,item));return item;}
@@ -255,7 +264,7 @@ function renderArtists(){
   else searchArtworks(artworkQuery);
  }
 }
-function selectTab(next){tab=next;document.body.dataset.tab=tab;for(const b of document.querySelectorAll('.tab')){const yes=b.dataset.tab===tab||(tab==='artist'&&b.dataset.tab==='artists');b.classList.toggle('active',yes);if(yes)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}}
+function selectTab(next){cancelFeedRetry();clearFeedNotice();tab=next;document.body.dataset.tab=tab;for(const b of document.querySelectorAll('.tab')){const yes=b.dataset.tab===tab||(tab==='artist'&&b.dataset.tab==='artists');b.classList.toggle('active',yes);if(yes)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}}
 let artistReturn=null,restoringView=false,refreshing=false,refreshTicket=0,lastRefreshAt=0;
 function setTab(next){
  recordVisible();lastVisible=null;
@@ -271,6 +280,7 @@ function restoreArtistOrigin(){
  const interrupted=Boolean(saved.state?.loading);restoringView=true;selectTab(saved.tab);
  if(saved.tab==='discover'&&saved.state){generation++;state=saved.state;state.controller=new AbortController();state.loading=false;}
  feed.replaceChildren(...saved.nodes);status.textContent=saved.status;more.hidden=saved.moreHidden;
+ if(saved.tab==='discover'){clearFeedNotice();feedNotice('loading');more.hidden=true;}
  if(saved.tab==='artists'&&searchMode==='artist'&&!searchQuery)renderArtists();
  if(saved.tab==='artists'&&searchMode==='artwork'&&artworkState?.loading&&artworkState.controller.signal.aborted){
   const interrupted=artworkState;interrupted.loading=false;
@@ -279,7 +289,7 @@ function restoreArtistOrigin(){
  }
  if(saved.tab==='collection')renderCollection();
  updateLikes();updateFollows();
- restoreScroll(main,feed,saved,()=>{restoringView=false;scheduleView();if(tab==='discover'&&interrupted){status.textContent='';loadMore();}});
+ restoreScroll(main,feed,saved,()=>{restoringView=false;scheduleView();if(tab==='discover'&&(interrupted||closeToTail()))loadMore();});
 }
 function artistBack(){if(history.state?.yohakuArtist)history.back();else restoreArtistOrigin();}
 window.addEventListener('popstate',e=>{if(viewer.open&&!e.state?.yohakuViewer){finishViewerClose();return;}if(e.state?.yohakuViewer&&!viewer.open){openViewer(e.state.yohakuViewer,true);return;}if(e.state?.yohakuArtist&&e.state.name){if(tab!=='artist')openArtist(e.state.name,true);}else if(tab==='artist'&&artistReturn)restoreArtistOrigin();});
@@ -294,44 +304,91 @@ async function openArtist(name,fromHistory=false){
  const gallery=activeArtist;const extra=extraArtistPage(name).then(arts=>{if(tab==='artist'&&activeArtist===gallery){for(const a of unique(remember(arts),gallery.seen))feed.append(card(a));appendViewerCards();if(gallery.seen.size)status.textContent='';}}).catch(()=>{});
  await Promise.allSettled([loadArtist(),extra]);}
 async function loadArtist(){const s=activeArtist;if(tab!=='artist'||!s||s.loading||s.done)return;s.loading=true;more.hidden=true;status.textContent='작품을 가져오는 중…';try{const j=await requestPage(s.skip,undefined,s.name);if(tab!=='artist'||s.token!==artistGeneration)return;s.total=Number(j.info?.total)||0;s.skip+=PAGE;const arts=remember(j.arts.filter(a=>artistMatchKey(a.artist)===artistMatchKey(s.name)));for(const a of unique(arts,s.seen))feed.append(card(a));s.done=s.skip>=s.total;status.textContent=s.seen.size===0?'이 작가의 공개 작품을 찾을 수 없어요.':'';more.hidden=s.done;appendViewerCards();}catch{if(tab==='artist'&&s.token===artistGeneration){status.textContent='미술관 연결이 불안정해요. 현재 확보한 작품만 표시하고 있어요.';more.hidden=false;}}finally{s.loading=false;}}
-async function requestPage(skip,signal,artist,kind){if(HOSTED)return museumPage(skip,PAGE,artist,{kind,signal});const u=new URL('/api/paintings',location.origin);u.searchParams.set('skip',skip);u.searchParams.set('limit',PAGE);if(artist)u.searchParams.set('artist',artist);if(kind)u.searchParams.set('kind',kind);const r=await fetch(u,{signal});if(!r.ok)throw Error('museum unavailable');const j=await r.json();if(!Array.isArray(j.data))throw Error('invalid response');return {info:j.info,arts:j.data.map(normalize).filter(Boolean)};}
+async function requestPage(skip,signal,artist,kind){if(HOSTED)return museumPage(skip,PAGE,artist,{kind,signal});const u=new URL('/api/paintings',location.origin);u.searchParams.set('skip',skip);u.searchParams.set('limit',PAGE);if(artist)u.searchParams.set('artist',artist);if(kind)u.searchParams.set('kind',kind);const deadline=AbortSignal.timeout(18000);const r=await fetch(u,{signal:signal?AbortSignal.any([signal,deadline]):deadline});if(!r.ok)throw Error('museum unavailable');const j=await r.json();if(!Array.isArray(j.data))throw Error('invalid response');return {info:j.info,arts:j.data.map(normalize).filter(Boolean)};}
 function pageOffsets(){return shuffle([...Array.from({length:Math.ceil(total/PAGE)},(_,i)=>({skip:i*PAGE,kind:'painting'})),...Array.from({length:Math.ceil(printTotal/PAGE)},(_,i)=>({skip:i*PAGE,kind:'woodblock'}))]);}
+let feedRetryTimer=0;
+function cancelFeedRetry(){clearTimeout(feedRetryTimer);feedRetryTimer=0;}
+function closeToTail(){return main.scrollHeight-main.scrollTop-main.clientHeight<3.5*main.clientHeight;}
+function feedNotice(phase){
+ if(tab!=='discover')return;
+ if(status.dataset.feedPhase===phase)return;
+ status.dataset.feedPhase=phase;
+ status.replaceChildren();
+ if(!phase)return;
+ const wrap=node('div',null,'feed-notice'),mark=node('span',null,'gallery-mark'),title=node('strong',phase==='end'?'여백':'Yohaku','gallery-loading-title');
+ mark.setAttribute('aria-hidden','true');
+ wrap.append(mark,title,node('p',phase==='end'?'오늘의 새로운 작품을 모두 감상했어요.':phase==='retry'?'연결이 느려요. 잠시 후 다시 이어갈게요.':phase==='offline'?'인터넷에 연결되면 감상을 이어갈게요.':'다음 작품을 준비하고 있어요.','gallery-loading-copy'));
+ status.append(wrap);
+}
+function clearFeedNotice(){delete status.dataset.feedPhase;status.replaceChildren();}
+function scheduleFeedRetry(s,ms){
+ cancelFeedRetry();
+ if(tab!=='discover'||state!==s||document.hidden||!closeToTail()||!navigator.onLine)return;
+ feedRetryTimer=setTimeout(()=>{feedRetryTimer=0;if(state===s&&tab==='discover'&&!document.hidden&&closeToTail())loadMore();},Math.max(100,ms));
+}
+function availablePool(s){const seenViews=currentViews(),excludedIds=excluded();s.pool=s.pool.filter(a=>discoverEligible(a)&&!seenViews.has(a.id)&&!excludedIds.has(a.id));return s.pool.length;}
+function appendDiscover(s,count=BATCH){
+ if(count<=0)return 0;
+ availablePool(s);
+ const batch=recommendBatch(s.pool,count,{index:recommendation,liked:Object.values(liked),followed:Object.values(followed).map(x=>x.name),negative:currentNegative(),recent:s.shown,viewed:currentViews(),cursor:s.cursor||0,allowViewed:false});
+ if(!batch.length)return 0;
+ const removed=new Set(batch.map(a=>a.id));s.pool=s.pool.filter(a=>!removed.has(a.id));s.cursor=(s.cursor||0)+batch.length;
+ // If the viewer has already reached the loading page, replace that page in place.
+ const oldTop=main.scrollTop,atWaitingPage=status.getBoundingClientRect().top-main.getBoundingClientRect().top<main.clientHeight*.5;
+ const snap=main.style.scrollSnapType;if(atWaitingPage)main.style.scrollSnapType='none';
+ for(const [i,a] of batch.entries()){const n=card(a);if(i<2)n.querySelector('.painting').loading='eager';s.shown.push(a);feed.append(n);}
+ if(atWaitingPage){main.scrollTop=oldTop;main.style.scrollSnapType=snap;}
+ scheduleView();return batch.length;
+}
 async function loadMore(){
  if(refreshing||restoringView||tab!=='discover'||!state||state.loading)return;
  const s=state,g=generation;
- if(s.retryAt&&Date.now()<s.retryAt)return;
- s.loading=true;more.hidden=true;status.textContent='';
- const fresh=()=>freshCount(s.pool,currentViews(),excluded());
- const valid=()=>g===generation&&tab==='discover'&&state===s;
+ const valid=()=>g===generation&&tab==='discover'&&state===s&&!s.controller.signal.aborted;
+ if(!valid())return;
+ cancelFeedRetry();more.hidden=true;
+ if(s.retryAt&&Date.now()<s.retryAt&&!availablePool(s)){feedNotice(navigator.onLine?'retry':'offline');scheduleFeedRetry(s,s.retryAt-Date.now());return;}
+ const canSearch=()=>s.offsets.length>0||(s.cloud&&(s.cloudTries||0)<12);
+ if(!availablePool(s)&&!canSearch()&&s.indexStarted){feedNotice('end');return;}
+ feedNotice(navigator.onLine?'loading':'offline');s.loading=true;
+ let failed=false,added=0,fallbackTimer=0;
  try{
-  if(!s.indexStarted||s.preferencesDirty||(fresh()<BATCH&&s.cloud&&(s.cloudTries||0)<12)){
-   s.preferencesDirty=false;s.indexStarted=true;s.cloudTries=(s.cloudTries||0)+1;
-   if(!feed.children.length)status.textContent='\uc791\ud488\uc744 \ubd88\ub7ec\uc624\ub294 \uc911\u2026';
-   await refreshIndex(g);if(!valid())return;
+  // Render ready candidates before waiting for a slow connection. Keep personalization
+  // refresh ahead of a changed preference, but never block an already buffered page.
+  if(!s.preferencesDirty&&(s.indexStarted||recommendation||!navigator.onLine))added+=appendDiscover(s);
+  if(!navigator.onLine){feedNotice('offline');return;}
+  // Normal connections get the personalized index first. Slow ones get cached art after a short grace period.
+  if(!s.indexStarted&&!recommendation&&!s.preferencesDirty)fallbackTimer=setTimeout(()=>{if(valid()&&!s.preferencesDirty)added+=appendDiscover(s,BATCH-added);},1600);
+  if(!s.indexStarted||s.preferencesDirty||(availablePool(s)<BATCH&&s.cloud&&(s.cloudTries||0)<12)){
+   s.preferencesDirty=false;
+   const ok=await refreshIndex(g);clearTimeout(fallbackTimer);if(!valid())return;
+   if(ok){s.indexStarted=true;s.cloudTries=(s.cloudTries||0)+1;}else failed=true;
   }
-  if(s.preferencesDirty){s.preferencesDirty=false;await refreshIndex(g);if(!valid())return;}
-  if(fresh()<BATCH&&s.offsets.length){
-   if(!feed.children.length)status.textContent='\uadf8\ub9bc\uc744 \ubd88\ub7ec\uc624\ub294 \uc911\u2026';
-   for(let attempts=0;fresh()<BATCH&&s.offsets.length&&attempts<3;attempts++){
+  if(s.preferencesDirty){s.preferencesDirty=false;const ok=await refreshIndex(g);if(!valid())return;if(!ok)failed=true;}
+  if(added<BATCH)added+=appendDiscover(s,BATCH-added);
+  if(added<BATCH&&s.offsets.length){
+   for(let attempts=0;added<BATCH&&s.offsets.length&&attempts<3;attempts++){
     const page=s.offsets[0];const j=await requestPage(page.skip,s.controller.signal,undefined,page.kind);
     if(!valid())return;
     s.offsets.shift();if(page.kind==='woodblock')printTotal=Number(j.info?.total)||printTotal;else total=Number(j.info?.total)||total;
-    s.pool.push(...unique(shuffle(remember(j.arts)),s.seen));
+    s.pool.push(...unique(shuffle(remember(j.arts).filter(discoverEligible)),s.seen));
+    added+=appendDiscover(s,BATCH-added);
    }
   }
- }catch(e){if(e.name!=='AbortError'&&valid())s.retryAt=Date.now()+3000;}
- finally{if(g===generation)s.loading=false;}
+ }catch(e){if(e.name!=='AbortError'&&valid())failed=true;}
+ finally{clearTimeout(fallbackTimer);if(g===generation)s.loading=false;}
  if(!valid())return;
- const batch=recommendBatch(s.pool,BATCH,{index:recommendation,liked:Object.values(liked),followed:Object.values(followed).map(x=>x.name),negative:currentNegative(),recent:s.shown,viewed:currentViews(),cursor:s.cursor||0,allowViewed:false});
- s.cursor=(s.cursor||0)+batch.length;const removed=new Set(batch.map(a=>a.id)),excludedIds=excluded();s.pool=s.pool.filter(a=>!removed.has(a.id)&&!viewed.has(a.id)&&!excludedIds.has(a.id));
- for(const a of batch){const first=!feed.children.length,n=card(a);if(first)n.querySelector('.painting').loading='eager';s.shown.push(a);feed.append(n);}scheduleView();
- const canSearch=s.offsets.length>0||(s.cloud&&(s.cloudTries||0)<12);
- status.textContent=batch.length||s.pool.length?'':canSearch?'\uc0c8\ub85c\uc6b4 \uc791\ud488\uc744 \ub354 \ucc3e\uc744 \uc218 \uc788\uc5b4\uc694. \uc7a0\uc2dc \ud6c4 \ub354 \ubcf4\uae30\ub97c \ub20c\ub7ec \uc8fc\uc138\uc694.':'\ucd5c\uadfc \ubcf8 \uc791\ud488\uc740 \ub2e4\uc2dc \ucd94\ucc9c\ud558\uc9c0 \uc54a\uc544\uc694. \uc0c8 \uc791\ud488\uc774 \ucd94\uac00\ub418\uba74 \ub3cc\uc544\uc640 \uc8fc\uc138\uc694.';
- more.hidden=!s.pool.length&&!canSearch;
+ if(added){s.failures=0;s.retryAt=0;}
+ else if(failed){s.failures=(s.failures||0)+1;s.retryAt=Date.now()+Math.min(60000,3000*2**Math.min(5,s.failures-1));}
+ else{s.failures=0;s.retryAt=0;}
+ const pending=availablePool(s)>0||canSearch()||!s.indexStarted;
+ if(!pending){feedNotice('end');return;}
+ feedNotice(!navigator.onLine?'offline':failed&&!added?'retry':'loading');
+ // Retry automatically, including empty successful pages, only when the user is near the end.
+ if(closeToTail())scheduleFeedRetry(s,failed&&!added?s.retryAt-Date.now():added?200:2500);
 }
 async function refreshIndex(expected){
  const s=state;if(!s||expected!==generation)return;
- let next=null;
+ let next=null,ok=false;
  try{
   const u=new URL('/api/recommendations',location.origin);
   const anchors=Object.values(liked).slice(-6).map(a=>a.id),negativeIds=currentNegative().slice(0,4).map(a=>a.id),artists=Object.values(followed).slice(-3).map(a=>a.name);
@@ -340,16 +397,17 @@ async function refreshIndex(expected){
   if(HOSTED){
    const knownIds=new Set([...s.seen,...currentViews().keys(),...excluded()]);
    const payload=await hostedCandidates(anchors,artists,s.controller.signal,{negative:negativeIds,excluded:knownIds});
-   next=makeIndex(payload);s.cloud=true;
-  }else{const r=await fetch(u,{cache:'no-store',signal:AbortSignal.any([s.controller.signal,AbortSignal.timeout(5000)])});if(r.ok){next=makeIndex(await r.json());s.cloud=Boolean(next);}else if(r.status===404)s.cloud=false;}
+   next=makeIndex(payload);s.cloud=true;ok=!payload.partialFailure;
+  }else{const r=await fetch(u,{cache:'no-store',signal:AbortSignal.any([s.controller.signal,AbortSignal.timeout(5000)])});if(r.ok){next=makeIndex(await r.json());s.cloud=Boolean(next);ok=true;}else if(r.status===404){s.cloud=false;ok=true;}}
  }catch{}
- if(!next&&!HOSTED&&!recommendation){try{const r=await fetch('./embeddings.json',{cache:'no-store',signal:s.controller.signal});if(r.ok)next=makeIndex(await r.json());}catch{}}
- if(!next||expected!==generation||tab!=='discover'||state!==s)return;
+ if(!next&&!HOSTED&&!recommendation){try{const r=await fetch('./embeddings.json',{cache:'no-store',signal:AbortSignal.any([s.controller.signal,AbortSignal.timeout(5000)])});if(r.ok){next=makeIndex(await r.json());ok=true;}}catch{}}
+ if(expected!==generation||tab!=='discover'||state!==s)return false;
+ if(!next)return ok;
  if(recommendation?.model===next.model&&recommendation.dimension===next.dimension){
   const vectors=new Map([...recommendation.vectors,...next.vectors]);const arts=unique([...next.arts,...recommendation.arts]).slice(0,2400);
   recommendation={...next,arts,vectors:new Map(arts.map(a=>[a.id,vectors.get(a.id)]))};
  }else recommendation=next;
- remember(next.arts);s.pool.push(...unique(shuffle(next.arts),s.seen));
+ remember(next.arts);s.pool.push(...unique(shuffle(next.arts.filter(discoverEligible)),s.seen));return ok;
 }
 function cancelRefresh(){
  if(!refreshing)return;refreshTicket++;refreshing=false;document.body.classList.remove('refreshing');main.style.scrollSnapType='';
@@ -357,7 +415,7 @@ function cancelRefresh(){
 async function refreshDiscover(animate=true,force=false){
  if(refreshing||tab!=='discover'||(!force&&Date.now()-lastRefreshAt<1500))return;
  lastRefreshAt=Date.now();recordVisible();refreshing=true;const ticket=++refreshTicket;const valid=()=>ticket===refreshTicket&&tab==='discover';
- generation++;state?.controller.abort();if(state)state.loading=false;
+ cancelFeedRetry();generation++;state?.controller.abort();if(state)state.loading=false;
  document.body.classList.add('refreshing');el('announce').textContent='새 작품을 불러오는 중';
  main.style.scrollSnapType='none';
  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -368,19 +426,28 @@ async function refreshDiscover(animate=true,force=false){
  refreshing=false;document.body.classList.remove('refreshing');main.style.scrollSnapType='';
  reset();
 }
-function reset(){if(tab!=='discover')return;lastVisible=null;state?.controller.abort();generation++;const pool=shuffle(unique([...seed,...(recommendation?.arts??[])]));state={pool,seen:new Set(pool.map(a=>a.id)),shown:[],offsets:pageOffsets(),controller:new AbortController(),loading:false,cloud:HOSTED,failed:false,cursor:0};feed.replaceChildren();status.textContent='';main.scrollTop=0;loadMore();el('announce').textContent='새로운 작품을 불러왔어요';}
+function reset(){if(tab!=='discover')return;lastVisible=null;state?.controller.abort();generation++;cancelFeedRetry();const pool=shuffle(unique([...seed,...(recommendation?.arts??[])]).filter(discoverEligible));state={pool,seen:new Set(pool.map(a=>a.id)),shown:[],offsets:pageOffsets(),controller:new AbortController(),loading:false,cloud:HOSTED,failed:false,cursor:0};feed.replaceChildren();clearFeedNotice();feedNotice('loading');main.scrollTop=0;loadMore();}
 let pullStart=null,pullDistance=0;const THRESHOLD=76;
 function startPull(x,y){pullStart=tab==='discover'&&main.scrollTop<=2?{x,y}:null;pullDistance=0;}
 function movePull(x,y){if(!pullStart)return false;const dx=x-pullStart.x,dy=y-pullStart.y;if(dy<-10||Math.abs(dx)>Math.max(20,dy)){pullStart=null;pull.classList.remove('active','ready');return false;}if(dy>12){pullDistance=dy;pull.classList.add('active');pull.classList.toggle('ready',dy>=THRESHOLD);pull.style.transform='translate(-50%, '+Math.min(42,(dy-12)*.35)+'px)';return true;}return false;}
 function endPull(){const go=pullDistance>=THRESHOLD&&pullStart&&tab==='discover';pullStart=null;pullDistance=0;pull.classList.remove('active','ready');pull.style.transform='';if(go)refreshDiscover(false);}
 main.addEventListener('touchstart',e=>{if(e.defaultPrevented||e.target.closest('.zoomed')){pullStart=null;return;}if(e.touches.length===1)startPull(e.touches[0].clientX,e.touches[0].clientY);else pullStart=null;},{passive:true});main.addEventListener('touchmove',e=>{if(e.defaultPrevented||e.target.closest('.zoomed')){pullStart=null;endPull();return;}if(e.touches.length===1&&movePull(e.touches[0].clientX,e.touches[0].clientY)&&e.cancelable)e.preventDefault();},{passive:false});main.addEventListener('touchend',endPull,{passive:true});main.addEventListener('touchcancel',()=>{pullStart=null;endPull();},{passive:true});
 main.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button===0&&!e.target.closest('.zoomed'))startPull(e.clientX,e.clientY);});main.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'&&e.buttons===1&&!e.target.closest('.zoomed'))movePull(e.clientX,e.clientY);});main.addEventListener('pointerup',e=>{if(e.pointerType==='mouse')endPull();});main.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'){pullStart=null;endPull();}});
-let ticking=false;main.addEventListener('scroll',()=>{scheduleView();if(ticking||restoringView||refreshing)return;ticking=true;requestAnimationFrame(()=>{ticking=false;if(main.scrollHeight-main.scrollTop-main.clientHeight<2.5*main.clientHeight){if(tab==='discover')loadMore();else if(tab==='artist')loadArtist();}});},{passive:true});
+let ticking=false;main.addEventListener('scroll',()=>{scheduleView();if(ticking||restoringView||refreshing)return;ticking=true;requestAnimationFrame(()=>{ticking=false;if(closeToTail()){if(tab==='discover')loadMore();else if(tab==='artist')loadArtist();}});},{passive:true});
 document.addEventListener('keydown',e=>{if(tab!=='discover'||document.querySelector('dialog[open]')||e.altKey||e.ctrlKey||e.metaKey)return;if(e.key==='r'||e.key==='R'){refreshDiscover(true);e.preventDefault();}else if(['ArrowDown','PageDown','ArrowUp','PageUp'].includes(e.key)){e.preventDefault();main.scrollBy({top:(e.key==='ArrowDown'||e.key==='PageDown'?1:-1)*main.clientHeight,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});}});
 el('detail').addEventListener('close',scheduleView);el('account-dialog').addEventListener('close',scheduleView);el('close-detail').addEventListener('click',()=>el('detail').close());el('detail').addEventListener('click',e=>{if(e.target===el('detail'))el('detail').close();});el('home').addEventListener('click',()=>setTab('discover'));more.addEventListener('click',()=>tab==='artist'?loadArtist():loadMore());document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));
-try{const r=await fetch('./seed.json');if(r.ok){const j=await r.json();seed=remember(unique(j.data.map(normalize).filter(Boolean)));total=Number(j.info?.total)||total;}}catch{}try{const r=await fetch('./print-seed.json');if(r.ok){const j=await r.json();seed=unique([...seed,...remember(j.data.map(normalize).filter(Boolean))]);printTotal=Number(j.info?.total)||printTotal;}}catch{}
+clearFeedNotice();feedNotice('loading');
+async function loadSeed(file){
+ try{const r=await fetch(file,{signal:AbortSignal.timeout(7000)});if(!r.ok)return;const j=await r.json();const arts=remember(unique(j.data.map(normalize).filter(Boolean)));seed=unique([...seed,...arts]);if(file.includes('print-'))printTotal=Number(j.info?.total)||printTotal;else total=Number(j.info?.total)||total;
+ if(state&&tab==='discover'){state.pool.push(...unique(shuffle(arts.filter(discoverEligible)),state.seen));if(!state.loading&&closeToTail())loadMore();}
+ }catch{}
+}
+const seedsReady=Promise.allSettled([loadSeed('./seed.json'),loadSeed('./print-seed.json')]);
+window.addEventListener('online',()=>{if(tab==='discover'&&state){state.retryAt=0;state.failures=0;loadMore();}});
+window.addEventListener('offline',()=>{cancelFeedRetry();if(tab==='discover')feedNotice('offline');});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&tab==='discover'&&state&&closeToTail())loadMore();});
 el('account-button').addEventListener('click',()=>{renderAccount();el('account-dialog').showModal();});el('account-close').addEventListener('click',()=>el('account-dialog').close());el('account-action').addEventListener('click',async()=>{if(!account)return;try{if(['signed-in','error'].includes(accountPhase))await account.signOut();else await account.signIn();el('account-dialog').close();}catch(e){accountError();}});
 accountSession({onState:accountState,onData:applyAccountData,guestData:()=>({likes:guestLikes,follows:guestFollows,less:guestLess}),onError:accountError}).then(a=>{account=a;renderAccount();}).catch(()=>accountState({phase:'unconfigured',displayName:''}));
-await Promise.race([initialAccountSettled,new Promise(resolve=>setTimeout(resolve,2500))]);reset();
+await Promise.race([Promise.allSettled([initialAccountSettled,seedsReady]),new Promise(resolve=>setTimeout(resolve,2500))]);reset();
 queueRecentLikes();
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});

@@ -1,4 +1,4 @@
-import {normalize,artistKey} from './data.mjs';
+import {normalize,artistKey,discoverEligible} from './data.mjs';
 export function dot(a,b){let s=0;for(let i=0;i<a.length;i++)s+=a[i]*b[i];return s;}
 export function normalized(v){const n=Math.sqrt(v.reduce((s,x)=>s+x*x,0));return n>0&&Number.isFinite(n)?Float32Array.from(v,x=>x/n):null;}
 export function makeIndex(payload){
@@ -35,7 +35,7 @@ export function negativeAffinity(art,negative,vectors){
 export function recommendBatch(pool,count,{index=null,liked=[],followed=[],negative=[],recent=[],previous=new Set(),viewed=new Map(),cursor=0,random=Math.random,allowViewed=true}={}){
  const vectors=index?.vectors??new Map(),likeIds=new Set(liked.map(a=>String(a.id))),positives=liked.map(a=>vectors.get(String(a.id))).filter(Boolean),names=new Set(followed.map(artistMatchKey).filter(Boolean)),dislikedIds=new Set(negative.map(a=>String(a.id)));
  const followVectors=(index?.arts??[]).filter(a=>names.has(artistMatchKey(a.artist))).map(a=>vectors.get(a.id)).filter(Boolean);
- let remaining=pool.filter(a=>!likeIds.has(a.id)&&!dislikedIds.has(a.id)&&(allowViewed||!viewed.has(a.id)));
+ let remaining=pool.filter(a=>discoverEligible(a)&&!likeIds.has(a.id)&&!dislikedIds.has(a.id)&&(allowViewed||!viewed.has(a.id)));
  const penalties=new Map(negative.length?remaining.map(a=>[a.id,Math.max(0,...negative.slice(0,20).map(n=>negativeAffinity(a,n,vectors)))]):[]);
  const picked=[],last=[...recent].slice(-5);
  for(let i=0;i<count&&remaining.length;i++){

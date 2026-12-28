@@ -3,7 +3,7 @@ import argparse, concurrent.futures, hashlib, io, json, os, random, re, time, th
 from pathlib import Path
 from urllib.parse import urlparse
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 import requests, torch
 from transformers import AutoModel, AutoProcessor
 ROOT=Path(__file__).resolve().parent
@@ -11,7 +11,7 @@ MODEL="google/siglip2-base-patch16-224"
 API="https://openaccess-api.clevelandart.org/api/artworks/"
 TEXT=re.compile(r"\b(?:text page|blank page|calligraphy|manuscript|tuti[- ]nama|tales of a parrot|folio|page from|leaf\s+\d+)\b",re.I)
 HEAD={"User-Agent":"Yohaku research prototype/0.1"}
-from catalog_policy import eligible, compact, image_url_allowed, identity, BASKET_URL
+from catalog_policy import eligible, compact, image_url_allowed, identity, BASKET_URL, with_image_dimensions
 AIC_LOCK=threading.Lock()
 AIC_LAST_REQUEST=0.0
 def atomic(path,data):
@@ -33,8 +33,8 @@ def catalog(target):
 def fetch(a):
     if str(a.get("id"))=="aic_111436" and a["images"]["web"]["url"]==BASKET_URL:
         data=(ROOT/"aic-111436.jpg").read_bytes()
-        img=Image.open(io.BytesIO(data));img.load()
-        return a,img.convert("RGB"),hashlib.sha256(data).hexdigest()
+        img=ImageOps.exif_transpose(Image.open(io.BytesIO(data)));img.load()
+        return with_image_dimensions(a,*img.size),img.convert("RGB"),hashlib.sha256(data).hexdigest()
     # The Art Institute requests single-thread, self-throttled image access.
     if identity(a["id"])[0]=="aic":
         global AIC_LAST_REQUEST
@@ -52,8 +52,8 @@ def _fetch(a):
             for chunk in r.iter_content(65536):
                 data.extend(chunk)
                 if len(data)>8*1024*1024:return None
-        img=Image.open(io.BytesIO(data));img.load()
-        return a,img.convert("RGB"),hashlib.sha256(data).hexdigest()
+        img=ImageOps.exif_transpose(Image.open(io.BytesIO(data)));img.load()
+        return with_image_dimensions(a,*img.size),img.convert("RGB"),hashlib.sha256(data).hexdigest()
     except Exception as e: print("image skip",a["id"],type(e).__name__,flush=True);return None
 def main():
     p=argparse.ArgumentParser();p.add_argument("--limit",type=int,default=500);p.add_argument("--batch",type=int,default=8);args=p.parse_args()

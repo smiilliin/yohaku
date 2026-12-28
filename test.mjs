@@ -11,7 +11,7 @@ test('recommendation preserves multiple tastes, no fabricated model data',()=>{
  assert.equal(MIX.filter(x=>x==='visual').length,5);assert.equal(MIX.filter(x=>x==='follow').length,2);
 });
 test('ranking selects relevant vector and exact followed creator, unique and avoids recent',()=>{
- const a={id:'a',artist:'Monet'},b={id:'b',artist:'Renoir'},c={id:'c',artist:'Other'},d={id:'d',artist:'Unknown'};
+ const shape={width:100,height:100};const a={id:'a',artist:'Monet',...shape},b={id:'b',artist:'Renoir',...shape},c={id:'c',artist:'Other',...shape},d={id:'d',artist:'Unknown',...shape};
  const index={arts:[a,b,c,d],vectors:new Map([['a',normalized([1,0])],['b',normalized([.9,.1])],['c',normalized([0,1])],['d',normalized([-.5,.5])]])};
  const output=recommendBatch([a,b,c,d],2,{index,liked:[a],followed:['Other'],random:()=>0,cursor:0});
  assert.deepEqual(output.map(x=>x.id),['b','c']);
@@ -21,7 +21,7 @@ test('ranking selects relevant vector and exact followed creator, unique and avo
 test('artist name aliases and partial search input',()=>{assert.equal(artistQuery(' 모네 '),'Monet');assert.equal(artistQuery('Van Gogh'),'Van Gogh');assert.equal(artistQuery(' da Vinci '),'da Vinci');});
 
 test('negative preference affects every slot and never removes saved or followed state',()=>{
- const dismissed={id:'aic_1',artist:'Monet',title:'Red apples',tags:['fruit']},similar={id:'aic_2',artist:'Monet',title:'Bowl of apples',tags:['fruit']},different={id:'met_1',artist:'Other',title:'Waves'};
+ const shape={width:100,height:100};const dismissed={id:'aic_1',artist:'Monet',title:'Red apples',tags:['fruit'],...shape},similar={id:'aic_2',artist:'Monet',title:'Bowl of apples',tags:['fruit'],...shape},different={id:'met_1',artist:'Other',title:'Waves',...shape};
  const index={arts:[dismissed,similar,different],vectors:new Map([[dismissed.id,normalized([1,0])],[similar.id,normalized([.99,.01])],[different.id,normalized([0,1])]])};
  assert.ok(negativeAffinity(similar,dismissed,index.vectors)>negativeAffinity(different,dismissed,index.vectors));
  assert.ok(negativeAffinity(similar,dismissed,new Map())>0);

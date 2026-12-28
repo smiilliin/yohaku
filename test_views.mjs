@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {VIEW_TTL,pruneViews,rememberView,freshCount,visibleArtwork,visibleCard} from './view-history.mjs';
 import {recommendBatch} from './recommendation.mjs';
-const now=Date.now(),a={id:'1',artist:'a'},b={id:'2',artist:'b'},c={id:'3',artist:'c'};
+const shape={width:100,height:100};const now=Date.now(),a={id:'1',artist:'a',...shape},b={id:'2',artist:'b',...shape},c={id:'3',artist:'c',...shape};
 test('views expire after 90 days and persist only valid IDs and times',()=>{
  const v=pruneViews({'1':now-100,'2':now-VIEW_TTL,'3':now+1,bad:now},now);
  assert.deepEqual([...v],[['1',now-100]]);
@@ -27,7 +27,7 @@ test('history accepts source-qualified IDs and retains 30-day-old impressions',(
  const v=pruneViews({'123':now-30*86400000,aic_111436:now-100,met_435883:now-10,'evil/111':now},now);
  assert.equal(v.size,3);assert.equal(v.has('aic_111436'),true);
  assert.equal(rememberView(v,'met_2',now).get('met_2'),now);
- assert.equal(freshCount([{id:'aic_1'},{id:'met_2'},{id:'3'}],v,new Set(['aic_1'])),2);
+ assert.equal(freshCount([{id:'aic_1',...shape},{id:'met_2',...shape},{id:'3',...shape}],v,new Set(['aic_1'])),2);
 });
 test('strict feed does not recycle seen works even when supply runs out',()=>{
  const views=new Map([['1',now-100],['2',now-200]]);

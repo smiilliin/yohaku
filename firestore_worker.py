@@ -61,13 +61,20 @@ def discover(db, pages, kind="painting"):
         raw = payload["data"]
         arts = {doc_id(a):enriched_art(compact(a),a) for a in raw if eligible(a)}
         refs = [col.document(i) for i in arts]
-        existing = {s.id:s.to_dict() for s in db.get_all(refs,field_paths=["art.source_metadata","art.tags","status"]) if s.exists} if refs else {}
+        existing = {s.id:s.to_dict() for s in db.get_all(refs,field_paths=["art.source_metadata","art.tags","art.images.web","status"]) if s.exists} if refs else {}
         batch = db.batch()
         for ref in refs:
             if ref.id not in existing:
                 batch.set(ref, dict(art=arts[ref.id], tags=arts[ref.id]["tags"], status="pending", woodblockPending=kind!="painting", attempts=0,
                                     discoveredAt=firestore.SERVER_TIMESTAMP))
             elif existing[ref.id].get("art",{}).get("source_metadata") != arts[ref.id]["source_metadata"]:
+                # Preserve actual pixel dimensions of the same previously embedded image.
+                from catalog_policy import image_dimensions
+                old=existing[ref.id].get("art",{})
+                old_web=(old.get("images") or {}).get("web") or {}
+                new_web=arts[ref.id]["images"]["web"]
+                if image_dimensions(old) and old_web.get("url")==new_web.get("url"):
+                    new_web.update(width=old_web["width"],height=old_web["height"])
                 batch.set(ref,dict(art=arts[ref.id],tags=arts[ref.id]["tags"]),merge=True)
         next_offset = offset + len(raw)
         done = not raw or next_offset >= int(payload["info"]["total"])
@@ -218,9 +225,39 @@ def embed(db, limit, batch_size, only_ids=None):
     if successes == 0 and failures:
         raise RuntimeError("all available image requests failed")
 
+def backfill_dimensions(db, limit):
+    """One-time bounded image-only repair of ready works missing pixel dimensions.
+
+    This does not load the model, recompute embeddings, or change artwork eligibility.
+    Fetch only existing, verified public artwork URLs and update only width/height.
+    """
+    from google.cloud.firestore_v1.base_query import FieldFilter
+    from build_embeddings import fetch
+    from catalog_policy import eligible, image_dimensions
+    col=db.collection(COLLECTION)
+    candidates=[]
+    for snap in col.where(filter=FieldFilter("status","==","ready")).select(["art"]).stream():
+        a=snap.to_dict().get("art") or {}
+        if eligible(a) and not image_dimensions(a):
+            candidates.append((snap,a))
+            if len(candidates)>=limit:break
+    count=0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as threads:
+        for (snap,_),result in zip(candidates,threads.map(fetch,[a for _,a in candidates])):
+            if result is None:continue
+            art,_,_=result
+            web=art["images"]["web"]
+            # Optimistic precondition prevents applying dimensions after a concurrent image change.
+            snap.reference.update({"art.images.web.width":web["width"],"art.images.web.height":web["height"]},
+                                  option=db.write_option(last_update_time=snap.update_time))
+            count+=1
+    print("dimension backfill",count,"of",len(candidates),"verified, embeddings untouched",flush=True)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--import-local", action="store_true")
+    p.add_argument("--backfill-dimensions", action="store_true", help="Repair missing actual image width/height only; limit controls downloads")
     p.add_argument("--pages", type=int, default=3)
     p.add_argument("--print-pages", type=int, default=0)
     p.add_argument("--aic-pages", type=int, default=0)
@@ -232,7 +269,9 @@ def main():
     if not 0<=a.pages<=10 or not 0<=a.print_pages<=10 or not 0<=a.aic_pages<=3 or not 0<=a.met_pages<=3 or not 0<=a.limit<=500 or not 1<=a.batch<=32:
         p.error("limits exceeded")
     db = db_client()
-    if a.import_local:
+    if a.backfill_dimensions:
+        if a.limit:backfill_dimensions(db,a.limit)
+    elif a.import_local:
         import_local(db, ROOT/"embeddings.json")
     elif a.featured_only:
         ids=[]

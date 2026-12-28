@@ -16,7 +16,8 @@
 
 ## 주요 기능
 
-- **발견** — 세로 스냅 스크롤, 작품의 색을 활용한 어두운 배경, 부드러운 새로고침 애니메이션.
+- **발견** — 세로 스냅 스크롤, 작품의 색을 활용한 어두운 배경, 부드러운 새로고침 애니메이션. 화면에 지나치게 길쭉한 그림을 추천하지 않도록 가로:세로 최대 2.2:1, 세로:가로 최대 4:1을 적용한다. 원본은 자르지 않으며 검색·작가·좋아요에서는 모두 감상할 수 있다.
+- **연결 지연 대응** — 미리 확보한 작품을 먼저 표시하고, 피드 끝에서도 한 화면 크기의 조용한 로딩 페이지로 넘길 수 있다. 네트워크 요청과 이미지 로딩 오류를 자동 재시도하며, 오프라인일 때는 연결 복구를 기다린다.
 - **좋아요와 관심 작가** — 작품을 두 번 누르거나 하트로 좋아요, 작가 검색 및 팔로우.
 - **작품 검색** — 관심 작가 탭에서 작가/작품을 선택하며, 제목·작가·분류·태그 키워드로 세 미술관의 수집 작품을 검색한다. 검색 버튼을 누르면 클리블랜드 미술관의 공개 API 결과도 합친다. 인상주의·후기인상주의 등 화풍와 시대 키워드도 지원한다. 화풍 검색은 미술관 자료를 기반으로 정리한 관련 작가와 소장처 메타데이터를 활용하며, 개별 작품의 공식 양식 판정은 아니다.
 - **큰 화면 감상** — 검색·작가·좋아요 목록에서 작품을 누르면 발견과 같은 전체 화면으로 전환. 작품을 위아래로 넘기고 원래 목록 위치로 돌아갈 수 있다.
@@ -67,7 +68,7 @@
 
 [Cleveland Museum of Art Open Access](https://www.clevelandart.org/open-access-api), [Art Institute of Chicago Open Access](https://www.artic.edu/open-access/open-access-images), [Met Open Access](https://www.metmuseum.org/about-the-met/policies-and-documents/open-access)에서 공개 회화와 일부 일본 목판화를 수집한다. 각 기관이 공개 도메인으로 표시하고 검증된 작품만 사용하며, 기관별 고유 ID로 중복 충돌을 방지한다. 작품 정보에서 원본 소장처 링크를 열 수 있다. 시카고 미술관의 일부 대표작은 검증한 CC0 도판을 제공한다. [The Basket of Apples image provenance](https://commons.wikimedia.org/wiki/File:Paul_C%C3%A9zanne_-_The_Basket_of_Apples_-_1926.252_-_Art_Institute_of_Chicago.jpg).
 
-현재 추천 가능 작품 수는 [실시간 카탈로그](https://yohaku-2964c.web.app/catalog/manifest.json)의 count 필드에서 확인할 수 있다.
+현재 전체 수집 작품 수는 [실시간 카탈로그](https://yohaku-2964c.web.app/catalog/manifest.json)의 count 필드에, 비율 기준을 통과한 발견 후보는 각 샤드의 discoverIds에 기록된다. 이미지 크기가 확인되지 않은 작품은 검색에는 남기되 발견 추천에서는 보류한다.
 
 ## 로컬 개발
 
@@ -86,7 +87,7 @@ Node.js 22+ 권장. 프로젝트 화면은 별도 npm 설치나 계정 없이 �
 ## 테스트
 
     node --test test*.mjs
-    python -B -m unittest test_firestore test_museums
+    python -B -m unittest test_firestore test_museums test_ratio
 
 작품 공개 조건 및 중복 제거, 임베딩 순위와 양자화, 제스처, 한국어 키워드 검색, 목록 복귀, 열람 기록 만료 및 요청 제한을 검증한다. 서비스 계정 JSON, 로컬 Web SDK 설정, 생성된 임베딩 파일 및 Hosting 출력은 Git에 포함하지 않는다.
 
