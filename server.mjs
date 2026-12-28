@@ -8,7 +8,7 @@ import path from 'node:path';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.PORT||4173);
 const host=process.env.HOST||'127.0.0.1';
-const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png'};
+const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg'};
 const cache=new Map(), ttl=60*60*1000;
 let priorityTimes=[],priorityDone=new Set(); const run=promisify(execFile);let cloudBusy=false;const recommendationCache=new Map(),recommendationTTL=5*60*1000;
 const server=http.createServer(async(req,res)=>{
@@ -29,7 +29,7 @@ const server=http.createServer(async(req,res)=>{
     if(url.pathname==='/api/recommendations'){
       if(!process.env.YOHAKU_FIREBASE_PROJECT||!process.env.YOHAKU_FIRESTORE_PYTHON){res.writeHead(404);return res.end();}
 
-      const likes=url.searchParams.getAll('like').filter(x=>/^\d{1,20}$/.test(x)).slice(0,6);
+      const likes=url.searchParams.getAll('like').filter(x=>/^(?:(?:aic|met)_)?\d{1,20}$/.test(x)).slice(0,6);
       const artists=url.searchParams.getAll('artist').filter(x=>x.length>0&&x.length<=160).slice(0,3);
       const cloudKey=JSON.stringify([likes.slice().sort(),artists.slice().sort()]);
       const cached=recommendationCache.get(cloudKey);
@@ -80,8 +80,10 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':mime['.json']});return res.end(data);
     }
     let rel=decodeURIComponent(url.pathname).replace(/^\/+/, '')||'index.html';
-    const allowed=new Set(['index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','view-history.mjs','runtime.mjs','hosting-catalog.mjs','embeddings.json','seed.json','print-seed.json','manifest.webmanifest','icon.svg','icon-192.png','icon-512.png','icon-180.png','sw.js']);
-    if(!allowed.has(rel)){res.writeHead(404);return res.end('Not found');}
+    const allowed=new Set(['index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','view-history.mjs','runtime.mjs','hosting-catalog.mjs','museum-extra.mjs','aic-111436.jpg','embeddings.json','seed.json','print-seed.json','manifest.webmanifest','icon.svg','icon-192.png','icon-512.png','icon-180.png','sw.js']);
+    const catalog=/^catalog\/(?:manifest\.json|shard-[0-9a-f]{2}-[0-9a-f]{16}\.json)$/.test(rel);
+    if(catalog)rel='hosting-public/'+rel;
+    if(!catalog&&!allowed.has(rel)){res.writeHead(404);return res.end('Not found');}
     let body;try{body=await readFile(path.join(root,rel));}catch(e){if(e.code==='ENOENT'){res.writeHead(404);return res.end('Not found');}throw e;}
     res.writeHead(200,{'Content-Type':mime[path.extname(rel)]||'application/octet-stream','Cache-Control':'no-cache'});res.end(req.method==='HEAD'?undefined:body);
   }catch{res.writeHead(502,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'Temporarily unavailable'}));}

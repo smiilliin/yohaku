@@ -6,3 +6,4 @@ transformers>=4.51,<6
 sentencepiece
 safetensors
 torchvision
+pyarrow>=16,<25

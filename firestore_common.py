@@ -21,10 +21,9 @@ def artist_key(art):
     return unicodedata.normalize("NFKC", creator.get("name") or "").strip().lower()
 
 def doc_id(art):
-    value = str(art["id"])
-    if not value.isascii() or not value.isdecimal() or len(value) > 20:
-        raise ValueError("invalid CMA artwork ID")
-    return "cma_" + value
+    from catalog_policy import identity
+    source, number = identity(art["id"])
+    return source + "_" + number
 
 def sample_key(ref):
     return int(hashlib.sha256(ref.encode()).hexdigest()[:12], 16) / 2**48
@@ -42,7 +41,7 @@ def ready_fields(art, values, sha):
     from google.cloud.firestore_v1.vector import Vector
     from google.cloud import firestore
     return dict(art=art, embedding=Vector(vector_values(values)), image_sha256=sha,
-                model=MODEL, status="ready", priority=False, woodblockPending=False, artistKey=artist_key(art), tags=art.get("tags",[]),
+                model=MODEL, status="ready", priority=False, woodblockPending=False, aicPending=False, metPending=False, artistKey=artist_key(art), tags=art.get("tags",[]),
                 sampleKey=sample_key(doc_id(art)), updatedAt=firestore.SERVER_TIMESTAMP)
 
 def source_metadata(record):

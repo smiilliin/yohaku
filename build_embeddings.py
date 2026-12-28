@@ -1,5 +1,5 @@
 """Offline CC0 paintings -> normalized SigLIP2 vectors. No account or preference data."""
-import argparse, concurrent.futures, hashlib, io, json, os, random, re, time
+import argparse, concurrent.futures, hashlib, io, json, os, random, re, time, threading
 from pathlib import Path
 from urllib.parse import urlparse
 import numpy as np
@@ -11,7 +11,9 @@ MODEL="google/siglip2-base-patch16-224"
 API="https://openaccess-api.clevelandart.org/api/artworks/"
 TEXT=re.compile(r"\b(?:text page|blank page|calligraphy|manuscript|tuti[- ]nama|tales of a parrot|folio|page from|leaf\s+\d+)\b",re.I)
 HEAD={"User-Agent":"Yohaku research prototype/0.1"}
-from catalog_policy import eligible, compact
+from catalog_policy import eligible, compact, image_url_allowed, identity, BASKET_URL
+AIC_LOCK=threading.Lock()
+AIC_LAST_REQUEST=0.0
 def atomic(path,data):
     tmp=path.with_suffix(path.suffix+".tmp");tmp.write_text(json.dumps(data,ensure_ascii=False,separators=(",",":"),allow_nan=False),encoding="utf-8");os.replace(tmp,path)
 def catalog(target):
@@ -29,10 +31,23 @@ def catalog(target):
         except requests.RequestException as e:print("catalog skip",offset,type(e).__name__,flush=True)
     atomic(path,{"data":list(records.values()),"source":API});return list(records.values())
 def fetch(a):
+    if str(a.get("id"))=="aic_111436" and a["images"]["web"]["url"]==BASKET_URL:
+        data=(ROOT/"aic-111436.jpg").read_bytes()
+        img=Image.open(io.BytesIO(data));img.load()
+        return a,img.convert("RGB"),hashlib.sha256(data).hexdigest()
+    # The Art Institute requests single-thread, self-throttled image access.
+    if identity(a["id"])[0]=="aic":
+        global AIC_LAST_REQUEST
+        with AIC_LOCK:
+            time.sleep(max(0,1-(time.monotonic()-AIC_LAST_REQUEST)))
+            AIC_LAST_REQUEST=time.monotonic()
+            return _fetch(a)
+    return _fetch(a)
+def _fetch(a):
     try:
         with requests.get(a["images"]["web"]["url"],headers=HEAD,timeout=(8,25),stream=True) as r:
             r.raise_for_status()
-            if urlparse(r.url).hostname!="openaccess-cdn.clevelandart.org":return None
+            if not image_url_allowed(a["id"],r.url):return None
             data=bytearray()
             for chunk in r.iter_content(65536):
                 data.extend(chunk)

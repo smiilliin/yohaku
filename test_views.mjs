@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {VIEW_TTL,pruneViews,rememberView,freshCount,visibleArtwork} from './view-history.mjs';
+import {VIEW_TTL,pruneViews,rememberView,freshCount,visibleArtwork,visibleCard} from './view-history.mjs';
 import {recommendBatch} from './recommendation.mjs';
 const now=Date.now(),a={id:'1',artist:'a'},b={id:'2',artist:'b'},c={id:'3',artist:'c'};
-test('views expire after seven days and persist only valid IDs and times',()=>{
+test('views expire after 90 days and persist only valid IDs and times',()=>{
  const v=pruneViews({'1':now-100,'2':now-VIEW_TTL,'3':now+1,bad:now},now);
  assert.deepEqual([...v],[['1',now-100]]);
  assert.equal(rememberView(v,'3',now).get('3'),now);
@@ -21,4 +21,23 @@ test('only loaded artwork visible in viewport counts, not preloaded cards',()=>{
  assert.equal(visibleArtwork(card(600),root),null);
  assert.equal(visibleArtwork(card(300),root),null);
  assert.equal(visibleArtwork(card(0,false),root),null);
+});
+
+test('history accepts source-qualified IDs and retains 30-day-old impressions',()=>{
+ const v=pruneViews({'123':now-30*86400000,aic_111436:now-100,met_435883:now-10,'evil/111':now},now);
+ assert.equal(v.size,3);assert.equal(v.has('aic_111436'),true);
+ assert.equal(rememberView(v,'met_2',now).get('met_2'),now);
+ assert.equal(freshCount([{id:'aic_1'},{id:'met_2'},{id:'3'}],v,new Set(['aic_1'])),2);
+});
+test('strict feed does not recycle seen works even when supply runs out',()=>{
+ const views=new Map([['1',now-100],['2',now-200]]);
+ assert.deepEqual(recommendBatch([a,b,c],6,{viewed:views,allowViewed:false,random:()=>0}).map(x=>x.id),['3']);
+ assert.deepEqual(recommendBatch([a,b],6,{viewed:views,allowViewed:false,random:()=>0}),[]);
+});
+test('geometry picks visible loaded card without relying on center hit-testing',()=>{
+ const root={getBoundingClientRect:()=>({top:0,bottom:600,height:600})};
+ const card=(id,top,loaded=true)=>({isConnected:true,dataset:{id},querySelector:()=>({complete:loaded,naturalWidth:loaded?100:0}),getBoundingClientRect:()=>({top,bottom:top+600,height:600})});
+ const visible=card('aic_111436',0),offscreen=card('met_1',600),partial=card('2',-400);
+ assert.equal(visibleCard([partial,visible,offscreen],root),visible);
+ assert.equal(visibleCard([offscreen,card('1',0,false)],root),null);
 });

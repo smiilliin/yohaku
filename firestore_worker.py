@@ -81,28 +81,101 @@ def discover(db, pages, kind="painting"):
         offset = next_offset
         time.sleep(.3)
 
-def embed(db, limit, batch_size):
+def store_extra(db, arts, state=None, state_update=None, featured=False):
+    """Batch only public artwork fields; do not overwrite existing ready embeddings."""
+    from google.cloud import firestore
+    col=db.collection(COLLECTION)
+    records={doc_id(a):a for a in arts}
+    refs=[col.document(k) for k in records]
+    existing={snap.id:snap.to_dict() for snap in db.get_all(refs) if snap.exists} if refs else {}
+    write=db.batch()
+    added=0
+    for ref in refs:
+        a=records[ref.id]
+        old=existing.get(ref.id)
+        if old is None:
+            prefix=ref.id.split("_",1)[0]
+            write.set(ref,dict(art=a,tags=a.get("tags",[]),status="pending",priority=featured,
+                               aicPending=prefix=="aic",metPending=prefix=="met",attempts=0,
+                               discoveredAt=firestore.SERVER_TIMESTAMP))
+            added+=1
+        elif featured and old.get("status")=="pending" and not old.get("priority"):
+            write.update(ref,{"priority":True})
+    if state is not None:
+        write.set(state,dict(state_update,updatedAt=firestore.SERVER_TIMESTAMP),merge=True)
+    if refs or state is not None:write.commit()
+    print("new museum records",added,"of",len(refs),flush=True)
+    return list(records)
+
+def discover_extra(db, source, pages, featured_only=False):
+    """Bounded independent cursor for each museum, with weekly rescan allowance."""
+    from museum_sources import aic_inventory, met_page, featured, aic_cdn_available
+    from google.cloud import firestore
+    state=db.collection(STATE).document(source)
+    prior=state.get().to_dict() or {}
+    if featured_only or not prior.get("seeded"):
+        seeds=featured(source)
+        ids=store_extra(db,seeds,state,{"seeded":True},featured=True)
+        print(source,"featured records",ids,flush=True)
+        if featured_only: return ids
+    if not pages:return []
+    if prior.get("resumeAfter") and prior["resumeAfter"]>datetime.now(timezone.utc):return []
+    page_size=48 if source=="aic" else 24
+    cursor=int(prior.get("offset",0))
+    if source=="aic":
+        inventory=aic_inventory()
+        # Stable source IDs (not row offsets) avoid shifts when monthly dumps change.
+        remaining=[a for a in inventory if int(a["id"].split("_")[1])>cursor]
+        probe=next((a for a in remaining if a["id"]!="aic_111436"),None)
+        if probe is not None and not aic_cdn_available(probe):
+            print("AIC IIIF currently unavailable; cursor preserved, no pending jobs queued",flush=True)
+            return []
+        for p in range(pages):
+            arts=remaining[p*page_size:(p+1)*page_size]
+            done=len(remaining)<=(p+1)*page_size
+            if arts:cursor=int(arts[-1]["id"].split("_")[1])
+            store_extra(db,arts,state,dict(offset=0 if done else cursor,
+                resumeAfter=datetime.now(timezone.utc)+timedelta(days=7) if done else None))
+            if done:break
+    elif source=="met":
+        for _ in range(pages):
+            arts,count,total=met_page(cursor,page_size)
+            nxt=cursor+count
+            done=not count or nxt>=total
+            store_extra(db,arts,state,dict(offset=0 if done else nxt,
+                resumeAfter=datetime.now(timezone.utc)+timedelta(days=7) if done else None))
+            if done:break
+            cursor=nxt
+    return []
+
+def embed(db, limit, batch_size, only_ids=None):
     from google.cloud.firestore_v1.base_query import FieldFilter
     from google.cloud import firestore
     from build_embeddings import fetch, torch, AutoModel, AutoProcessor, np, eligible
     col = db.collection(COLLECTION)
-    urgent = list(col.where(filter=FieldFilter("priority", "==", True)).limit(limit).stream())
-    pending = [x for x in urgent if x.to_dict().get("status")=="pending"]
-    seen={x.id for x in pending}
-    quota=min(limit-len(pending),max(1,(limit+3)//4))
-    if quota>0:
-        prints=col.where(filter=FieldFilter("woodblockPending","==",True)).limit(limit).stream()
-        added=0
-        for snap in prints:
-            if snap.id not in seen and snap.to_dict().get("status")=="pending":
-                pending.append(snap);seen.add(snap.id);added+=1
-                if added>=quota:break
-    if len(pending)<limit:
-        ordinary=col.where(filter=FieldFilter("status","==","pending")).limit(limit).stream()
-        for snap in ordinary:
-            if snap.id not in seen:
-                pending.append(snap);seen.add(snap.id)
-                if len(pending)>=limit:break
+    if only_ids is not None:
+        refs=[col.document(i) for i in only_ids]
+        pending=[x for x in db.get_all(refs) if x.exists and x.to_dict().get("status")=="pending"] if refs else []
+        pending=pending[:limit]
+    else:
+        urgent = list(col.where(filter=FieldFilter("priority", "==", True)).limit(limit).stream())
+        pending = [x for x in urgent if x.to_dict().get("status")=="pending"]
+        seen={x.id for x in pending}
+        # Reserve one quarter of the total quota per source when inventory exists.
+        for flag in ("woodblockPending","aicPending","metPending"):
+            quota=min(limit-len(pending),max(1,(limit+3)//4))
+            if quota<=0:break
+            added=0
+            for snap in col.where(filter=FieldFilter(flag,"==",True)).limit(limit).stream():
+                if snap.id not in seen and snap.to_dict().get("status")=="pending":
+                    pending.append(snap);seen.add(snap.id);added+=1
+                    if added>=quota:break
+        if len(pending)<limit:
+            ordinary=col.where(filter=FieldFilter("status","==","pending")).limit(limit).stream()
+            for snap in ordinary:
+                if snap.id not in seen:
+                    pending.append(snap);seen.add(snap.id)
+                    if len(pending)>=limit:break
     if not pending:
         print("no pending artworks", flush=True)
         return
@@ -137,7 +210,7 @@ def embed(db, limit, batch_size):
                 if result is not None:
                     continue
                 attempts = int(record.get("attempts",0))+1
-                write.set(snap.reference, dict(attempts=attempts, priority=False if attempts>=3 else bool(record.get("priority")), woodblockPending=False if attempts>=3 else bool(record.get("woodblockPending")), status="failed" if attempts>=3 else "pending",
+                write.set(snap.reference, dict(attempts=attempts, priority=False if attempts>=3 else bool(record.get("priority")), woodblockPending=False if attempts>=3 else bool(record.get("woodblockPending")), aicPending=False if attempts>=3 else bool(record.get("aicPending")), metPending=False if attempts>=3 else bool(record.get("metPending")), status="failed" if attempts>=3 else "pending",
                                              updatedAt=firestore.SERVER_TIMESTAMP), merge=True)
                 failures += 1
             write.commit()
@@ -150,17 +223,29 @@ def main():
     p.add_argument("--import-local", action="store_true")
     p.add_argument("--pages", type=int, default=3)
     p.add_argument("--print-pages", type=int, default=0)
+    p.add_argument("--aic-pages", type=int, default=0)
+    p.add_argument("--met-pages", type=int, default=0)
+    p.add_argument("--featured-only", action="store_true", help="Ingest and embed only verified famous paintings from the new museums")
     p.add_argument("--limit", type=int, default=200)
     p.add_argument("--batch", type=int, default=8)
     a = p.parse_args()
-    if not 0<=a.pages<=10 or not 0<=a.print_pages<=10 or not 0<=a.limit<=500 or not 1<=a.batch<=32:
+    if not 0<=a.pages<=10 or not 0<=a.print_pages<=10 or not 0<=a.aic_pages<=3 or not 0<=a.met_pages<=3 or not 0<=a.limit<=500 or not 1<=a.batch<=32:
         p.error("limits exceeded")
     db = db_client()
     if a.import_local:
         import_local(db, ROOT/"embeddings.json")
+    elif a.featured_only:
+        ids=[]
+        for source in ("aic","met"):
+            ids.extend(discover_extra(db,source,0,featured_only=True))
+        if a.limit: embed(db,a.limit,a.batch,only_ids=ids)
     else:
         if a.pages: discover(db, a.pages)
         if a.print_pages: discover(db,a.print_pages,"woodblock")
+        for source,pages in (("aic",a.aic_pages),("met",a.met_pages)):
+            if pages:
+                try:discover_extra(db,source,pages)
+                except Exception as exc:print(source,"discovery unavailable",type(exc).__name__,flush=True)
         if a.limit: embed(db, a.limit, a.batch)
 
 if __name__ == "__main__":

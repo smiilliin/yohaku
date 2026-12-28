@@ -1,11 +1,13 @@
 // Client-only Google sign-in and private, per-UID Firestore preferences.
-import {artistKey,safeURL} from './data.mjs';
+import {artistKey,artworkURLs} from './data.mjs';
 import {HOSTED} from './runtime.mjs';
 const SDK='https://www.gstatic.com/firebasejs/13.5.1/';
 export function cleanArtwork(a){
- const id=String(a?.id??''),image=safeURL(a?.image,['openaccess-cdn.clevelandart.org']),source=safeURL(a?.source,['clevelandart.org','www.clevelandart.org']);
- if(!/^\d{1,20}$/.test(id)||!image||!source)return null;
- return {id,title:String(a.title||'Untitled').slice(0,500),artist:String(a.artist||'Unknown artist').slice(0,200),date:String(a.date||'').slice(0,100),image,source,width:Number(a.width)||0,height:Number(a.height)||0,museum:'Cleveland Museum of Art',license:'CC0'};
+ const id=String(a?.id??''),urls=artworkURLs(id,a?.image,a?.source);
+ if(!urls)return null;
+ const {museum,image,source}=urls;
+ if(image.length>1000||source.length>1000)return null;
+ return {id,title:String(a.title||'Untitled').slice(0,500),artist:String(a.artist||'Unknown artist').slice(0,200),date:String(a.date||'').slice(0,100),image,source,width:Number(a.width)||0,height:Number(a.height)||0,museum,license:'CC0'};
 }
 export function followId(name){let key=artistKey(name);return key?encodeURIComponent(key).slice(0,500):null;}
 export async function accountSession({onState,onData,guestData,onError}){

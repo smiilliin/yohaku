@@ -1,6 +1,7 @@
 // Public artwork data only; no Firebase credentials or user data sent to catalog.
 import {shuffle,artistKey,normalize} from './data.mjs';
 import {HOSTED} from './runtime.mjs';
+import {extraArtists} from './museum-extra.mjs';
 const BASE='https://openaccess-api.clevelandart.org/api/';
 const MODEL='google/siglip2-base-patch16-224',DIM=768;
 let manifestPromise,manifestAt=0,lastManifest,cache=new Map();
@@ -48,7 +49,11 @@ async function museumJSON(url,signal){
 export async function museumArtists(name,signal){
  name=String(name||'').trim();if(name.length<2||name.length>160)throw Error('invalid artist name');
  const u=new URL('creators/',BASE);u.searchParams.set('name',name);u.searchParams.set('limit','30');
- const j=await museumJSON(u,signal);return {data:(j.data||[]).filter(x=>x.name).map(({id,name,nationality,birth_year,death_year})=>({id,name,nationality,birth_year,death_year}))};
+ const [cma,extra]=await Promise.allSettled([museumJSON(u,signal),extraArtists(name,signal)]);
+ if(signal?.aborted)throw new DOMException('aborted','AbortError');
+ if(cma.status==='rejected'&&extra.status==='rejected')throw cma.reason;
+ const entries=cma.status==='fulfilled'?(cma.value.data||[]).filter(x=>x.name).map(({id,name,nationality,birth_year,death_year})=>({id,name,nationality,birth_year,death_year})):[];
+ return {data:[...entries,...(extra.status==='fulfilled'?extra.value:[])]};
 }
 export async function museumPage(skip,limit,artist,kind){
  const signal=kind.signal;kind=kind.kind||(artist?'all':'painting');
@@ -77,16 +82,17 @@ async function manifest(){
  }).catch(e=>{if(lastManifest)return lastManifest;throw e;}).finally(()=>{manifestPromise=null;});
  return manifestPromise;
 }
-export function chooseShards(m,likes,artists,random=Math.random){
- const anchors=new Set(likes.slice(0,6).map(String)),names=new Set(artists.slice(0,3).map(artistKey));
+export function chooseShards(m,likes,artists,random=Math.random,{negative=[],excluded=new Set()}={}){
+ const anchors=new Set([...likes.slice(0,6),...negative.slice(0,4)].map(String)),fold=n=>artistKey(n).normalize('NFD').replace(/\p{Diacritic}/gu,''),names=new Set(artists.slice(0,3).map(fold));
  const valid=m.shards.filter(s=>/^shard-[0-9a-f]{2}-[0-9a-f]{16}\.json$/.test(s.file)&&Array.isArray(s.ids)&&Array.isArray(s.artists));
  const preferred=valid.filter(s=>s.ids.some(id=>anchors.has(id)));
- const follows=shuffle(valid.filter(s=>s.artists.some(a=>names.has(a))&&!preferred.includes(s)),random).slice(0,2);
- const randoms=shuffle(valid.filter(s=>!preferred.includes(s)&&!follows.includes(s)),random).slice(0,3);
+ const unseen=s=>s.ids.some(id=>!excluded.has(String(id)));
+ const follows=shuffle(valid.filter(s=>unseen(s)&&s.artists.some(a=>names.has(fold(a)))&&!preferred.includes(s)),random).slice(0,2);
+ const randoms=shuffle(valid.filter(s=>unseen(s)&&!preferred.includes(s)&&!follows.includes(s)),random).slice(0,3);
  return [...preferred,...follows,...randoms];
 }
-export async function hostedCandidates(likes,artists,signal){
- const m=await manifest(),selected=chooseShards(m,likes,artists);
+export async function hostedCandidates(likes,artists,signal,options={}){
+ const m=await manifest(),selected=chooseShards(m,likes,artists,Math.random,options);
  const all=await Promise.allSettled(selected.map(s=>{
   if(!cache.has(s.file))cache.set(s.file,json('./catalog/'+s.file).catch(e=>{cache.delete(s.file);throw e;}));return cache.get(s.file);
  }));

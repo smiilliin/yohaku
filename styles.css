@@ -61,3 +61,13 @@ body.refreshing #feed{opacity:.78;transition:opacity .24s ease}
 #viewer-feed .caption .follow{font-size:11px;padding:4px 8px}
 #viewer-feed .icon-button{width:44px;height:44px}
 @media(max-width:480px){#viewer-feed .card-content{padding:12px 8px max(10px,env(safe-area-inset-bottom));gap:8px}#viewer-feed .caption h2{font-size:16px}}
+
+/* A quiet negative preference control, available only in Discover. */
+.less-recommend.icon-button{width:44px;height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-radius:5px;color:#bdbab0;opacity:.8;margin-right:-10px}.less-recommend.icon-button span{font-size:9px;white-space:nowrap}.less-recommend.icon-button svg{width:19px;height:19px}.less-recommend[aria-pressed=true]{color:var(--accent);opacity:1}.less-recommend[aria-pressed=true] svg circle{fill:#d5ad9a22}
+#less-dialog{max-width:min(340px,90vw);padding:24px;border-radius:12px;background:#242522;border-color:#484840}
+#less-dialog h2{font-weight:400;font-size:17px;margin:0 0 12px;color:var(--ink)}
+#less-dialog p{font-size:13px;line-height:1.7;color:var(--muted);margin:8px 0}
+#less-dialog #less-title{font:17px Georgia,"Noto Serif KR",serif;color:#e3dfd4}
+.less-dialog-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:20px}
+.less-dialog-actions button{min-height:44px;padding:9px 13px;border-radius:6px;border:1px solid #45453f;font-size:13px}
+#less-confirm{background:#34312b;color:#e2d4c1;border-color:#635749}

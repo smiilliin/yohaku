@@ -3,13 +3,24 @@ service cloud.firestore {
  match /databases/{database}/documents {
   function own(uid) { return request.auth != null && request.auth.uid == uid; }
   function text(v,n) { return v is string && v.size() <= n; }
+  function sourceOK(a,id) {
+   return (id.matches('^[0-9]{1,20}$') && a.museum == 'Cleveland Museum of Art'
+      && a.image.matches('^https://openaccess-cdn[.]clevelandart[.]org/.+$')
+      && a.source.matches('^https://(www[.])?clevelandart[.]org/.+$'))
+    || (id.matches('^aic_[0-9]{1,20}$') && a.museum == 'Art Institute of Chicago'
+      && (a.image.matches('^https://www[.]artic[.]edu/iiif/2/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/full/843,/0/default[.]jpg$') || (id == 'aic_111436' && a.image == 'https://yohaku-2964c.web.app/aic-111436.jpg'))
+      && a.source == 'https://www.artic.edu/artworks/' + id.replace('^aic_', ''))
+    || (id.matches('^met_[0-9]{1,20}$') && a.museum == 'The Metropolitan Museum of Art'
+      && a.image.matches('(?i)^https://images2?[.]metmuseum[.]org/CRDImages/[^/]+/web-large/[^/]+[.]jpe?g$')
+      && a.source == 'https://www.metmuseum.org/art/collection/search/' + id.replace('^met_', ''));
+  }
   function artOK(a,artId) {
    return a is map && a.keys().hasOnly(['id','title','artist','date','image','source','width','height','museum','license'])
-    && a.id == artId && artId.matches('^[0-9]{1,20}$')
+    && a.id == artId
     && text(a.title,500) && text(a.artist,200) && text(a.date,100)
     && text(a.image,1000) && text(a.source,1000)
     && a.width is number && a.height is number
-    && a.museum == 'Cleveland Museum of Art' && a.license == 'CC0';
+    && sourceOK(a,artId) && a.license == 'CC0';
   }
   match /users/{uid} {
    allow get: if own(uid);

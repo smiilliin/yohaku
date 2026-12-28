@@ -21,7 +21,8 @@
 - **큰 화면 감상** — 작가·좋아요 목록에서 작품을 누르면 발견과 같은 전체 화면으로 전환. 작품을 위아래로 넘기고 원래 목록 위치로 돌아갈 수 있다.
 - **확대** — 핀치 줌과 이동, PC에서는 Ctrl/⌘+휠 또는 키보드 +/−/0.
 - **개인화** — 좋아요·팔로우를 Google 계정과 동기화. 로그인하지 않아도 기기 내부 저장으로 감상 가능.
-- **재발견 제어** — 실제로 본 작품은 7일간 우선 제외하고, 후보가 부족하면 오래전에 본 작품부터 다시 표시. 단순히 넘겼다는 사실을 부정적인 선호 신호로 사용하지 않는다.
+- **재발견 제어** — 실제로 감상한 작품을 기기별로 90일간 최대 30,000점 기록한다. 좋아요한 작품·덜 추천한 작품·최근 본 작품은 발견 피드에서 제외하며, 새 후보가 없으면 안내한다.
+- **덜 추천하기** — 작은 버튼을 눌러 확인한 뒤 해당 작품을 발견에서 제외하고 비슷한 작품의 추천 점수를 낮춘다. 현재 기기에 기록하며 같은 버튼으로 취소할 수 있다.
 
 ## 추천 엔진
 
@@ -35,10 +36,11 @@
 | 무작위 | 10% | 우연한 발견 |
 
 최근 작품과 비슷한 이미지나 동일 작가가 연속 등장하는 경우에는 다양성 페널티를 적용한다. 충분한 임베딩이 없으면 탐색·무작위 후보를 사용하며, 생성하지 않은 벡터는 임의로 채우지 않는다.
+덜 추천하기는 최대 100개(365일)까지 저장하며, 최근 20개 부정 예시의 최대 시각적 유사도와 메타데이터 유사도를 모든 추천 슬롯에 반영한다. 최신 후보를 먼저 불러오고, 아직 보지 않은 작품만을 추천하여 반복 노출을 억제한다.
 
 ## 시스템 구조
 
-    Cleveland Museum of Art Open Access API
+    Cleveland Museum / Art Institute of Chicago / The Met
                  |
                  v
     GitHub Actions (daily, 04:19 KST)
@@ -61,7 +63,7 @@
 
 ## 데이터와 라이선스
 
-[Cleveland Museum of Art Open Access](https://www.clevelandart.org/open-access-api)에서 CC0 공개 회화 및 일본 목판화(우키요에 포함)를 수집한다. 공식 이미지·작품 링크와 미술관 제공 메타데이터 및 분류 태그를 활용하며 문서 페이지·공백 페이지 및 공개 조건을 충족하지 않는 작품은 제외한다. 작품 정보 화면에서 미술관 원본 기록을 열 수 있다.
+[Cleveland Museum of Art Open Access](https://www.clevelandart.org/open-access-api), [Art Institute of Chicago Open Access](https://www.artic.edu/open-access/open-access-images), [Met Open Access](https://www.metmuseum.org/about-the-met/policies-and-documents/open-access)에서 공개 회화와 일부 일본 목판화를 수집한다. 각 기관이 공개 도메인으로 표시하고 검증된 작품만 사용하며, 기관별 고유 ID로 중복 충돌을 방지한다. 작품 정보에서 원본 소장처 링크를 열 수 있다. 시카고 미술관의 일부 대표작은 검증한 CC0 도판을 제공한다. [The Basket of Apples image provenance](https://commons.wikimedia.org/wiki/File:Paul_C%C3%A9zanne_-_The_Basket_of_Apples_-_1926.252_-_Art_Institute_of_Chicago.jpg).
 
 현재 추천 가능 작품 수는 [실시간 카탈로그](https://yohaku-2964c.web.app/catalog/manifest.json)의 count 필드에서 확인할 수 있다.
 
@@ -81,8 +83,8 @@ Node.js 22+ 권장. 프로젝트 화면은 별도 npm 설치나 계정 없이 �
 
 ## 테스트
 
-    node --test test.mjs test_account.mjs test_navigation.mjs test_woodblock.mjs test_views.mjs test_hosting.mjs
-    python -B -m unittest test_firestore
+    node --test test*.mjs
+    python -B -m unittest test_firestore test_museums
 
 작품 공개 조건 및 중복 제거, 임베딩 순위와 양자화, 제스처, 목록 복귀, 열람 기록 만료 및 요청 제한을 검증한다. 서비스 계정 JSON, 로컬 Web SDK 설정, 생성된 임베딩 파일 및 Hosting 출력은 Git에 포함하지 않는다.
 

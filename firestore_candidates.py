@@ -1,6 +1,6 @@
 """Bounded, read-only candidate search using Firestore's server-side vector index."""
 import argparse, json, random, sys, unicodedata
-from firestore_common import MODEL, DIM, COLLECTION, db_client, vector_values
+from firestore_common import MODEL, DIM, COLLECTION, db_client, vector_values, doc_id
 
 def candidates(db, likes, artists, rng=random):
     from google.cloud.firestore_v1.base_query import FieldFilter
@@ -21,7 +21,10 @@ def candidates(db, likes, artists, rng=random):
         except (KeyError, TypeError, ValueError):
             return
         items[s.id] = dict(art=art, vector=v)
-    refs = [col.document("cma_"+i) for i in likes[:6] if i.isascii() and i.isdecimal() and len(i)<=20]
+    refs=[]
+    for i in likes[:6]:
+        try:refs.append(col.document(doc_id({"id":i})))
+        except ValueError:continue
     anchors = list(db.get_all(refs)) if refs else []
     for s in anchors:
         add(s)

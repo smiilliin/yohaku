@@ -5,7 +5,7 @@ test('real seed filter and picture links',async()=>{const j=JSON.parse(await rea
 test('double tap timing, distance, swipe ignored',()=>{const a={x:100,y:100,t:1000};assert.equal(isDoubleTap(a,{x:104,y:99,t:1200}),true);assert.equal(isDoubleTap(a,{x:100,y:200,t:1200}),false);assert.equal(isDoubleTap(a,{x:100,y:100,t:1500}),false);});
 import {constrainPan,zoomFrom} from './gestures.mjs';import {artistKey} from './data.mjs';test('pinch zoom anchored, bounded, reset',()=>{assert.deepEqual(zoomFrom({scale:1,x:0,y:0},2,{x:10,y:20}),{scale:2,x:-10,y:-20});assert.equal(zoomFrom({scale:1,x:0,y:0},99,{x:0,y:0}).scale,4);assert.deepEqual(constrainPan({width:400,height:600},{width:400,height:600},{scale:2,x:500,y:-500}),{scale:2,x:200,y:-300});assert.deepEqual(constrainPan({width:400,height:600},{width:200,height:600},{scale:1,x:120,y:100}),{scale:1,x:0,y:0});});test('artist key and unknown exclusion',()=>{assert.equal(artistKey(' Claude Monet '),'claude monet');assert.equal(artistKey('Unknown artist'),'');});
 
-import {makeIndex,topKSimilarity,recommendBatch,artistQuery,normalized,MIX} from './recommendation.mjs';
+import {makeIndex,topKSimilarity,recommendBatch,artistQuery,normalized,MIX,negativeAffinity,pruneNegatives,artistMatchKey} from './recommendation.mjs';
 test('recommendation preserves multiple tastes, no fabricated model data',()=>{
  const a=[1,0],b=[0,1];assert.equal(topKSimilarity(a,[a,b],1),1);assert.equal(topKSimilarity(a,[],3),null);assert.equal(makeIndex({version:1,dimension:2,items:[]}),null);
  assert.equal(MIX.filter(x=>x==='visual').length,5);assert.equal(MIX.filter(x=>x==='follow').length,2);
@@ -19,3 +19,14 @@ test('ranking selects relevant vector and exact followed creator, unique and avo
  assert.equal(recommendBatch([a,b,c,d],1,{previous:new Set(['a']),random:()=>0})[0].id,'b');
 });
 test('artist name aliases and partial search input',()=>{assert.equal(artistQuery(' 모네 '),'Monet');assert.equal(artistQuery('Van Gogh'),'Van Gogh');assert.equal(artistQuery(' da Vinci '),'da Vinci');});
+
+test('negative preference affects every slot and never removes saved or followed state',()=>{
+ const dismissed={id:'aic_1',artist:'Monet',title:'Red apples',tags:['fruit']},similar={id:'aic_2',artist:'Monet',title:'Bowl of apples',tags:['fruit']},different={id:'met_1',artist:'Other',title:'Waves'};
+ const index={arts:[dismissed,similar,different],vectors:new Map([[dismissed.id,normalized([1,0])],[similar.id,normalized([.99,.01])],[different.id,normalized([0,1])]])};
+ assert.ok(negativeAffinity(similar,dismissed,index.vectors)>negativeAffinity(different,dismissed,index.vectors));
+ assert.ok(negativeAffinity(similar,dismissed,new Map())>0);
+ for(let i=0;i<MIX.length;i++)assert.equal(recommendBatch([dismissed,similar,different],1,{index,negative:[dismissed],followed:['Monet'],cursor:i,random:()=>0,allowViewed:false})[0].id,different.id);
+ assert.deepEqual(recommendBatch([dismissed],6,{index,negative:[dismissed],random:()=>0}),[]);
+ assert.ok(pruneNegatives({[dismissed.id]:{...dismissed,at:Date.now()}})[dismissed.id]);
+ assert.equal(artistMatchKey('Paul Cezanne'),artistMatchKey('Paul C\u00e9zanne'));
+});
