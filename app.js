@@ -5,7 +5,7 @@ import {pruneViews,rememberView,freshCount,visibleCard} from './view-history.mjs
 import {HOSTED,museumArtists,museumPage,hostedCandidates} from './hosting-catalog.mjs';
 import {accountSession} from './account.mjs?v=17';
 import {extraArtistPage,extraArtists} from './museum-extra.mjs';
-import {catalogSearchIndex,rankKeyword,searchMuseum} from './artwork-search.mjs';
+import {catalogSearchIndex,rankKeyword,searchMuseum,hasMovementKeyword} from './artwork-search.mjs?v=18';
 import {captureView,restoreScroll,artistBackLabel,animateTop} from './navigation.mjs';
 const el=id=>document.getElementById(id),feed=el('feed'),status=el('status'),more=el('more'),main=el('scroll-area'),pull=el('pull');
 function loadLocal(key,fallback){try{return JSON.parse(localStorage.getItem(key))??fallback;}catch{return fallback;}}
@@ -193,7 +193,7 @@ function artworkResults(s,reset=false){
  if(s.loading)note.textContent='\uacf5\uac1c \uc791\ud488\uc744 \ucc3e\ub294 \uc911\u2026';
  else if(!s.query)note.textContent='\uc791\ud488 \uc81c\ubaa9, \uc8fc\uc81c, \uc791\uac00 \uc774\ub984\uc73c\ub85c \uac80\uc0c9\ud574 \ubcf4\uc138\uc694.';
  else if(!s.arts.length)note.textContent=s.remote?'\uac80\uc0c9 \uacb0\uacfc\uac00 \uc5c6\uc5b4\uc694. \ub2e4\ub978 \ud0a4\uc6cc\ub4dc\ub97c \uc2dc\ub3c4\ud574 \ubcf4\uc138\uc694.':'\uc218\uc9d1\ub41c \uc791\ud488\uc5d0 \uc5c6\uc5b4\uc694. \uac80\uc0c9 \ubc84\ud2bc\uc744 \ub20c\ub7ec \ubbf8\uc220\uad00\uc5d0\uc11c\ub3c4 \ucc3e\uc544 \ubcf4\uc138\uc694.';
- else note.textContent=s.arts.length+'\uc810'+(s.remote?'':' \u00b7 \uc218\uc9d1\ub41c \uc791\ud488, \uac80\uc0c9 \ubc84\ud2bc\uc73c\ub85c \ubbf8\uc220\uad00 \uac80\uc0c9');
+ else note.textContent=s.arts.length+'\uc810'+(hasMovementKeyword(s.query)?' \u00b7 \ud654\ud48d \uad00\ub828 \uc791\uac00\u00b7\uc18c\uc7a5\ucc98 \uc815\ubcf4':'')+(s.remote?'':' \u00b7 \uc218\uc9d1\ub41c \uc791\ud488, \uac80\uc0c9 \ubc84\ud2bc\uc73c\ub85c \ubbf8\uc220\uad00 \uac80\uc0c9');
  if(s.partial||s.indexError)note.textContent+=(note.textContent?' \u00b7 ':'')+'\uc77c\ubd80 \uacb0\uacfc\ub97c \ubd88\ub7ec\uc624\uc9c0 \ubabb\ud588\uc5b4\uc694.';
  next.hidden=s.loading||!(s.arts.length>s.visible||(s.remote&&s.hasMore));
  appendViewerCards();
@@ -239,7 +239,7 @@ function renderArtists(){
   b.addEventListener('click',()=>{if(mode!==searchMode){clearTimeout(searchTimer);searchController?.abort();searchGeneration++;searchMode=mode;renderArtists();main.scrollTop=0;}});modes.append(b);
  }
  const form=node('form',null,'artist-search'),input=node('input');input.type='search';input.enterKeyHint='search';
- input.placeholder=searchMode==='artist'?'\uc791\uac00 \uc774\ub984 \uac80\uc0c9':'\uc791\ud488 \uc81c\ubaa9 \ub610\ub294 \ud0a4\uc6cc\ub4dc';input.setAttribute('aria-label',input.placeholder);input.autocomplete='off';input.maxLength=searchMode==='artist'?160:120;input.value=searchMode==='artist'?searchQuery:artworkQuery;
+ input.placeholder=searchMode==='artist'?'\uc791\uac00 \uc774\ub984 \uac80\uc0c9':'\uc791\ud488 \uc81c\ubaa9 \u00b7 \uc8fc\uc81c \u00b7 \ud654\ud48d';input.setAttribute('aria-label',input.placeholder);input.autocomplete='off';input.maxLength=searchMode==='artist'?160:120;input.value=searchMode==='artist'?searchQuery:artworkQuery;
  const b=node('button','\uac80\uc0c9');b.type='submit';form.append(input,b);
  form.addEventListener('submit',e=>{e.preventDefault();input.blur();clearTimeout(searchTimer);if(searchMode==='artwork'){if(artworkState?.query===input.value.trim()&&artworkState.loading){artworkState.controller.abort();artworkState=null;}searchArtworks(input.value,true);}else searchArtists(input.value);});
  input.addEventListener('input',()=>{clearTimeout(searchTimer);searchController?.abort();searchGeneration++;if(searchMode==='artwork'){artworkQuery=input.value.trim();searchTimer=setTimeout(()=>searchArtworks(input.value),300);}else{searchQuery=input.value;searchTimer=setTimeout(()=>searchArtists(input.value),300);}});
