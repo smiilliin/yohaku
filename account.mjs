@@ -10,6 +10,21 @@ export function cleanArtwork(a){
  if(image.length>1000||source.length>1000)return null;
  return {id,title:String(a.title||'Untitled').slice(0,500),artist:String(a.artist||'Unknown artist').slice(0,200),date:String(a.date||'').slice(0,100),image,source,width:Number(a.width)||0,height:Number(a.height)||0,museum,license:'CC0'};
 }
+// Firebase records already contain a server timestamp. Keep it in memory
+// for ordering, but never add private/timestamp fields to the artwork schema.
+export function likedTime(value){
+ const ms=typeof value?.toMillis==='function'?value.toMillis():value instanceof Date?value.getTime():value;
+ return Number.isFinite(ms)&&ms>0?ms:0;
+}
+export function recentLikes(likes){
+ return Object.values(likes||{}).reverse().sort((a,b)=>likedTime(b.likedAt)-likedTime(a.likedAt));
+}
+export function readAccountLikes(snap){
+ return Object.fromEntries(snap.docs.map(d=>{
+  const value=d.data({serverTimestamps:'estimate'}),a=cleanArtwork(value.art);
+  return a&&d.id===a.id?[a.id,{...a,likedAt:likedTime(value.updatedAt)}]:null;
+ }).filter(Boolean));
+}
 const LESS_LIMIT=100,LESS_TAG_LIMIT=12;
 export function cleanAccountNegative(raw,now=Date.now()){
  const cleaned=cleanNegative(raw,now);
@@ -50,7 +65,7 @@ export function accountPreferencesSession({onState,onData,guestData,onError},{au
  const stop=()=>{for(const f of unsub)f();unsub=[];ready=false;};
  const col=(uid,key)=>fs.collection(db,'users',uid,key);
  const maps={likes:{},follows:{},less:{}};
- const readLikes=snap=>Object.fromEntries(snap.docs.map(d=>cleanArtwork(d.data().art)).filter(Boolean).map(a=>[a.id,a]));
+ const readLikes=readAccountLikes;
  const readFollows=snap=>Object.fromEntries(snap.docs.map(d=>d.data().name).filter(n=>typeof n==='string'&&artistKey(n)).map(n=>[artistKey(n),{name:n}]));
  const emit=()=>onData({...maps.likes},{...maps.follows},{...maps.less});
  authSDK.onAuthStateChanged(auth,async(user)=>{

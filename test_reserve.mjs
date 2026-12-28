@@ -38,3 +38,9 @@ test('unseen reserve fills a depleted feed before stalled embedding index, witho
  const pending=c.run();releaseReserve({arts:Array.from({length:10},(_,i)=>({id:String(i)})),exhausted:false});
  await new Promise(r=>setImmediate(r));assert.equal(rendered,6);assert.equal(remote,0);releaseIndex(true);await pending;assert.equal(remote,0);assert.equal(s.pool.length,4);
 });
+
+test('bulk creator descriptions retain real artist names and genuinely unknown records',()=>{
+ const arts=files.flatMap(s=>JSON.parse(readFileSync(new URL('./reserve/'+s.file,import.meta.url))).data.map(normalize));
+ assert.equal(arts.filter(a=>a.artist!=='Unknown artist').length,2157);
+ for(const [id,name] of [['135173','Paul Cezanne'],['136510','Claude Monet'],['103244','Utagawa Hiroshige'],['111654','Katsushika Hokusai']])assert.equal(arts.find(a=>a.id===id).artist,name);
+});

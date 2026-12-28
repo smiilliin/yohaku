@@ -72,3 +72,16 @@ test('explicit login merges only missing guest negative records; passive login a
  await changeAuth({uid:'B',displayName:'B'}); // separate restored account
  assert.deepEqual(Object.keys(data()),['88']);assert.ok(!store.has('users/B/less/met_1'));assert.equal(errors.length,0);
 });
+
+import {recentLikes,readAccountLikes} from './account.mjs';
+test('liked artwork order uses actual server times, not numeric IDs or document order',()=>{
+ const doc=(id,ms)=>({id,data:options=>{assert.equal(options.serverTimestamps,'estimate');return {art:{...art,id},updatedAt:{toMillis:()=>ms}};}});
+ const received=readAccountLikes({docs:[doc('2',200),doc('999',100),doc('1',300),doc('aic_1',400)]});
+ assert.deepEqual(recentLikes(received).map(a=>a.id),['1','2','999']);
+ assert.equal(received['1'].likedAt,300);
+ assert.equal(cleanArtwork(received['1']).likedAt,undefined);
+});
+test('guest likes use local timestamps; legacy records remain after dated ones',()=>{
+ const records={'999':{...art,id:'999',likedAt:10},'1':{...art,id:'1'},'2':{...art,id:'2',likedAt:50}};
+ assert.deepEqual(recentLikes(records).map(a=>a.id),['2','999','1']);
+});

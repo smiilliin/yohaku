@@ -9,6 +9,19 @@ from urllib.parse import urlsplit
 
 EXCLUDED = re.compile(r"\b(?:text page|blank page|calligraphy|manuscript|tuti[- ]nama|tales of a parrot|folio|page from|leaf\s+\d+)\b", re.I)
 
+def creator_name(creator):
+    """Bulk JSON uses description; the live API uses name."""
+    name = creator.get("name")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    description = creator.get("description")
+    if not isinstance(description, str):
+        return None
+    # Strip only the final nationality/lifetime suffix, including nested
+    # uncertainty markers. Preserve alternate names inside earlier parentheses.
+    name = re.sub(r"\s+\((?:[^()]|\([^()]*\))*\)$", "", description.strip())
+    return name if name and name.casefold() not in {"anonymous", "unknown", "unknown artist", "workshop", "studio"} else None
+
 def compact(record):
     if record.get("share_license_status") != "CC0":
         return
@@ -34,7 +47,7 @@ def compact(record):
             return
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
         return
-    creators = [{"name": c["name"], "role": c.get("role", "")} for c in (record.get("creators") or []) if isinstance(c, dict) and c.get("name")]
+    creators = [{"name": name, "role": c.get("role") or ""} for c in (record.get("creators") or []) if isinstance(c, dict) and (name := creator_name(c))]
     tags = list(dict.fromkeys([*filter(None, [department, technique]), *[x for x in (record.get("culture") or []) if isinstance(x, str)]]))[:10]
     return dict(id=record["id"], title=title, share_license_status="CC0", type=kind,
                 url=record["url"], images={"web":dict(url=web["url"],width=int(width),height=int(height))},
