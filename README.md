@@ -94,3 +94,7 @@ Node.js 22+ 권장. 프로젝트 화면은 별도 npm 설치나 계정 없이 �
 ---
 
 *余白（よはく） — 채우지 않아도 충분한 공간.*
+
+### Discovery reserve
+
+A compact, content-addressed CC0 metadata reserve (2,963 eligible Cleveland paintings and Japanese woodblock prints) is served directly from Hosting when the personalized candidate pool runs low. It contains no images, embeddings or account data; the app retains the existing viewed-history, aspect-ratio and negative-preference policies. Source: [Cleveland Museum of Art Open Access dataset](https://github.com/ClevelandMuseumArt/openaccess). Rebuild from an official JSON snapshot using `python build_reserve.py data.json reserve` in a fresh output directory; the exporter verifies the manifest and shard integrity.

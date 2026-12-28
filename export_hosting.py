@@ -1,4 +1,4 @@
-import argparse,base64,hashlib,json,os,shutil
+import argparse,base64,hashlib,json,os,shutil,re
 from pathlib import Path
 from firestore_common import MODEL,DIM,COLLECTION,db_client,vector_values,artist_key
 from catalog_policy import eligible,compact,discover_allowed
@@ -44,6 +44,26 @@ def export_catalog(records,target):
  (target/search_name).write_bytes(search_raw)
  (target/'manifest.json').write_bytes(dumps({'version':1,'model':MODEL,'dimension':DIM,'count':len(seen),'shards':out,'extraArtistNames':extra_names,'searchFile':search_name}))
  return len(seen)
+def reserve_files(root):
+ # Only explicit content-addressed public metadata entries may be exported.
+ directory=root/'reserve'
+ manifest=json.loads((directory/'manifest.json').read_text(encoding='utf-8'))
+ if manifest.get('version')!=1 or not isinstance(manifest.get('shards'),list):raise ValueError('invalid reserve manifest')
+ files={'reserve/manifest.json'};ids=set()
+ for shard in manifest['shards']:
+  name=shard.get('file','')
+  if not re.fullmatch(r'reserve-[0-9a-f]{16}\.json',name):raise ValueError('invalid reserve shard')
+  path=directory/name
+  if not path.is_file() or path.is_symlink():raise ValueError('invalid reserve path')
+  raw=path.read_bytes()
+  if hashlib.sha256(raw).hexdigest()[:16]!=name[8:-5]:raise ValueError('reserve hash mismatch')
+  rows=json.loads(raw)['data']
+  actual=[str(a['id']) for a in rows]
+  if actual!=shard['ids'] or len(set(actual))!=len(actual) or ids.intersection(actual):raise ValueError('invalid reserve IDs')
+  if any(a.get('share_license_status')!='CC0' or not eligible(a) or not discover_allowed(a) for a in rows):raise ValueError('invalid reserve artwork')
+  ids.update(actual);files.add('reserve/'+name)
+ if not ids or len(ids)!=manifest.get('count'):raise ValueError('reserve count mismatch')
+ return files
 def public_config(cfg):
  keys=('apiKey','authDomain','projectId','appId','messagingSenderId','storageBucket','appCheckSiteKey')
  if cfg.get('projectId')!='yohaku-users' or cfg.get('authDomain')!='yohaku-users.firebaseapp.com' or not cfg.get('apiKey') or not cfg.get('appId'):raise ValueError('incorrect user Firebase web configuration')
@@ -67,8 +87,14 @@ def main():
    for p in f.iterdir():
     if p.is_file() and (p.name=='manifest.json' or (p.name.startswith('shard-') or p.name.startswith('search-'))):p.unlink()
     else:raise RuntimeError(f'unexpected catalog entry: {p.name}')
+  elif f.name=='reserve' and f.is_dir() and f.resolve().parent==PUBLIC.resolve():
+   for p in f.iterdir():
+    if p.is_file() and (p.name=='manifest.json' or re.fullmatch(r'reserve-[0-9a-f]{16}\.json',p.name)):p.unlink()
+    else:raise RuntimeError(f'unexpected reserve entry: {p.name}')
   else:raise RuntimeError(f'unexpected output entry: {f.name}')
  for f in ASSETS:shutil.copyfile(ROOT/f,PUBLIC/f)
+ (PUBLIC/'reserve').mkdir(exist_ok=True)
+ for f in reserve_files(ROOT):shutil.copyfile(ROOT/f,PUBLIC/f)
  (PUBLIC/'runtime.mjs').write_text('export const HOSTED=true;\n',encoding='utf-8')
  (PUBLIC/'user-config.json').write_bytes(dumps(cfg))
  col=db_client().collection(COLLECTION).where(filter=FieldFilter('status','==','ready'))

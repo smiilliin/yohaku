@@ -17,6 +17,24 @@
         ]
       },
       {
+        "source": "/reserve/reserve-*.json",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=31536000, immutable"
+          }
+        ]
+      },
+      {
+        "source": "/reserve/manifest.json",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=300, must-revalidate"
+          }
+        ]
+      },
+      {
         "source": "/catalog/shard-*.json",
         "headers": [
           {

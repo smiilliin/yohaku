@@ -107,3 +107,26 @@ export async function hostedCandidates(likes,artists,signal,options={}){
  return {version:1,dimension:DIM,model:MODEL,items,partialFailure:failures.length>0};
 }
 export {HOSTED};
+
+// Compact CC0 metadata reserve, served from the same host as the app. It is
+// independent of live museum APIs and only queried when the feed pool is low.
+let reserveManifest,reserveCache=new Map();
+export function chooseReserveShard(m,excluded,random=Math.random){
+ const valid=(m.shards||[]).filter(s=>/^reserve-[0-9a-f]{16}\.json$/.test(s.file)&&Array.isArray(s.ids));
+ return shuffle(valid.filter(s=>s.ids.some(id=>!excluded.has(String(id)))),random)[0]||null;
+}
+export async function reserveCandidates(excluded,signal){
+ if(!reserveManifest){
+  const m=await json('./reserve/manifest.json',signal);
+  if(m.version!==1||!Array.isArray(m.shards))throw Error('invalid reserve catalog');
+  reserveManifest=m;
+ }
+ const shard=chooseReserveShard(reserveManifest,excluded);
+ if(!shard)return {arts:[],exhausted:true};
+ let page=reserveCache.get(shard.file);
+ if(!page){page=await json('./reserve/'+shard.file,signal);if(!Array.isArray(page.data))throw Error('invalid reserve page');reserveCache.set(shard.file,page);}
+ if(signal?.aborted)throw new DOMException('aborted','AbortError');
+ const allowed=new Set(shard.ids.map(String));
+ const arts=page.data.map(normalize).filter(a=>a&&allowed.has(a.id)&&!excluded.has(a.id));
+ return {arts,exhausted:false};
+}

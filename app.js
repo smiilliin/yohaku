@@ -2,7 +2,7 @@ import {shuffle,normalize,unique,artistKey,discoverEligible} from './data.mjs';
 import {attachArtworkGestures} from './gestures.mjs';
 import {makeIndex,recommendBatch,artistQuery,isUkiyoeQuery,artistMatchKey,pruneNegatives,effectiveNegatives} from './recommendation.mjs';
 import {pruneViews,rememberView,visibleCard} from './view-history.mjs';
-import {HOSTED,museumArtists,museumPage,hostedCandidates} from './hosting-catalog.mjs';
+import {HOSTED,museumArtists,museumPage,hostedCandidates,reserveCandidates} from './hosting-catalog.mjs';
 import {accountSession} from './account.mjs?v=17';
 import {extraArtistPage,extraArtists} from './museum-extra.mjs';
 import {catalogSearchIndex,rankKeyword,searchMuseum,hasMovementKeyword} from './artwork-search.mjs?v=18';
@@ -135,7 +135,7 @@ function rerankTail(item){
  for(const c of tail)c.remove();
  state.shown=state.shown.filter(a=>!ids.has(a.id));
  state.pool=unique([...state.pool,...returned]);
- state.cursor=state.shown.length;state.preferencesDirty=true;loadMore();
+ state.cursor=state.shown.length;state.preferencesDirty=true;state.reserveDone=false;loadMore();
 }
 function rerankAfterPreferenceSync(){
  if(tab!=='discover'||!state||refreshing||restoringView)return;
@@ -395,24 +395,55 @@ async function loadMore(){
  if(!valid())return;
  cancelFeedRetry();more.hidden=true;
  if(s.retryAt&&Date.now()<s.retryAt&&!availablePool(s)){feedNotice(navigator.onLine?'retry':'offline');scheduleFeedRetry(s,s.retryAt-Date.now());return;}
- const canSearch=()=>s.offsets.length>0||(s.cloud&&(s.cloudTries||0)<12);
+ const canSearch=()=>s.offsets.length>0||(s.cloud&&(s.cloudTries||0)<12)||(HOSTED&&!s.reserveDone);
  if(!availablePool(s)&&!canSearch()&&s.indexStarted){feedNotice('end');return;}
  feedNotice(navigator.onLine?'loading':'offline');s.loading=true;
- let failed=false,added=0,fallbackTimer=0;
+ let failed=false,added=0,fallbackTimer=0,reserveTask=null;
+ const began=Date.now();
+ // A reserve shard contains inexpensive public metadata, not image bytes.
+ // Begin fetching it before the pool dries up; its first successful page
+ // can supply cards even while the embedding index is still in flight.
+ function prepareReserve(){
+  if(!HOSTED||s.reserveDone||availablePool(s)>=BATCH*4)return;
+  if(s.reserveTask){reserveTask=s.reserveTask;return;}
+  const ids=new Set([...s.seen,...currentViews().keys(),...excluded()]);
+  s.reserveTask=reserveCandidates(ids,s.controller.signal).then(result=>{
+   if(!valid())return false;
+   s.reserveDone=result.exhausted;
+   const eligible=result.arts.filter(discoverEligible);
+   // Mark rejected metadata as inspected too, to avoid fetching an invalid
+   // shard indefinitely. Never place those works in Discover.
+   for(const a of result.arts)if(!discoverEligible(a))s.seen.add(a.id);
+   s.pool.push(...unique(shuffle(remember(eligible)),s.seen));
+   return true;
+  }).catch(()=>false).finally(()=>{s.reserveTask=null;});
+  reserveTask=s.reserveTask;
+ }
+
  try{
   // Render ready candidates before waiting for a slow connection. Keep personalization
   // refresh ahead of a changed preference, but never block an already buffered page.
   if(!s.preferencesDirty&&(s.indexStarted||recommendation||!navigator.onLine))added+=appendDiscover(s);
   if(!navigator.onLine){feedNotice('offline');return;}
+  prepareReserve();
+  // On a depleted personalized pool, the static reserve may fill the
+  // visible gap without waiting for the slower index refresh to finish.
+  if(reserveTask&&!s.preferencesDirty)reserveTask.then(ok=>{
+   if(ok&&valid()&&(s.indexStarted||recommendation||Date.now()-began>=1600)&&added<BATCH)added+=appendDiscover(s,BATCH-added);
+  });
   // Normal connections get the personalized index first. Slow ones get cached art after a short grace period.
   if(!s.indexStarted&&!recommendation&&!s.preferencesDirty)fallbackTimer=setTimeout(()=>{if(valid()&&!s.preferencesDirty)added+=appendDiscover(s,BATCH-added);},1600);
-  if(!s.indexStarted||s.preferencesDirty||(availablePool(s)<BATCH&&s.cloud&&(s.cloudTries||0)<12)){
+  if(!s.indexStarted||s.preferencesDirty||(availablePool(s)<BATCH*4&&s.cloud&&(s.cloudTries||0)<12)){
    s.preferencesDirty=false;
    const ok=await refreshIndex(g);clearTimeout(fallbackTimer);if(!valid())return;
    if(ok){s.indexStarted=true;s.cloudTries=(s.cloudTries||0)+1;}else failed=true;
   }
   if(s.preferencesDirty){s.preferencesDirty=false;const ok=await refreshIndex(g);if(!valid())return;if(!ok)failed=true;}
   if(added<BATCH)added+=appendDiscover(s,BATCH-added);
+  if(added<BATCH&&reserveTask){
+   const ok=await reserveTask;if(!valid())return;if(!ok)failed=true;
+   if(added<BATCH)added+=appendDiscover(s,BATCH-added);
+  }
   if(added<BATCH&&s.offsets.length){
    // Two bounded independent pages, each can publish immediately; one slow
    // museum request no longer holds up the other or blocks all later offsets.

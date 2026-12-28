@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 import google.auth
 from google.auth.transport.requests import AuthorizedSession
-from export_hosting import ASSETS,PUBLIC,public_config
+from export_hosting import ASSETS,PUBLIC,public_config,reserve_files
 SITE='yohaku-2964c'
 BASE='https://firebasehosting.googleapis.com/v1beta1'
 def package():
@@ -17,6 +17,7 @@ def package():
  for s in m['shards']:
   if not re.fullmatch(r'shard-[0-9a-f]{2}-[0-9a-f]{16}\.json',s['file']):raise ValueError('invalid shard')
   expected.add('catalog/'+s['file'])
+ expected.update(reserve_files(PUBLIC))
  actual={p.relative_to(PUBLIC).as_posix() for p in PUBLIC.rglob('*') if p.is_file()}
  if actual!=expected:raise ValueError('unexpected or missing public files')
  public_config(json.loads((PUBLIC/'user-config.json').read_text(encoding='utf-8')))
