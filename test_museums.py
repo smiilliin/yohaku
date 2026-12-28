@@ -1,4 +1,4 @@
-import unittest, tempfile, json
+import unittest, tempfile, json, hashlib, re
 from pathlib import Path
 from catalog_policy import eligible, BASKET_URL, BASKET_PROVENANCE
 from firestore_common import doc_id, MODEL, DIM
@@ -44,7 +44,17 @@ class SourceTests(unittest.TestCase):
             self.assertCountEqual(ids,["111436","aic_111436","met_435883"])
             items=[x for s in manifest["shards"] for x in json.loads((target/s["file"]).read_text(encoding="utf-8"))["items"]]
             self.assertEqual(next(x for x in items if x["art"]["id"]=="aic_111436")["art"]["image_provenance"],BASKET_PROVENANCE)
+            search_file=manifest["searchFile"]
+            self.assertRegex(search_file,r"^search-[0-9a-f]{16}\.json$")
+            raw=(target/search_file).read_bytes()
+            self.assertEqual(search_file,f"search-{hashlib.sha256(raw).hexdigest()[:16]}.json")
+            search=json.loads(raw)
+            self.assertEqual(search["version"],1)
+            self.assertCountEqual([str(x["id"]) for x in search["items"]],ids)
+            self.assertTrue(all("q" not in x and "embedding" not in x for x in search["items"]))
+            self.assertEqual({p.name for p in target.iterdir()}, {"manifest.json", search_file, *(s["file"] for s in manifest["shards"])})
         self.assertIn("aic-111436.jpg",ASSETS)
         self.assertIn("museum-extra.mjs",ASSETS)
+        self.assertIn("artwork-search.mjs",ASSETS)
 
 if __name__=="__main__":unittest.main()

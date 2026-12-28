@@ -26,6 +26,15 @@
         ]
       },
       {
+        "source": "/catalog/search-*.json",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=31536000, immutable"
+          }
+        ]
+      },
+      {
         "source": "/aic-111436.jpg",
         "headers": [
           {

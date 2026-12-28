@@ -22,6 +22,20 @@ service cloud.firestore {
     && a.width is number && a.height is number
     && sourceOK(a,artId) && a.license == 'CC0';
   }
+  function tagOK(tags,i) { return tags.size() <= i || text(tags[i],120); }
+  function lessOK(d,artId) {
+   return d.keys().hasOnly(['id','at','title','artist','tags','updatedAt'])
+    && d.keys().hasAll(['id','at','title','artist','tags','updatedAt'])
+    && d.id == artId && artId.matches('^((aic|met)_)?[0-9]{1,20}$')
+    && d.at is int && d.at <= request.time.toMillis() + 300000
+    && d.at >= request.time.toMillis() - 31536300000
+    && text(d.title,500) && text(d.artist,200)
+    && d.tags is list && d.tags.size() <= 12
+    && tagOK(d.tags,0) && tagOK(d.tags,1) && tagOK(d.tags,2) && tagOK(d.tags,3)
+    && tagOK(d.tags,4) && tagOK(d.tags,5) && tagOK(d.tags,6) && tagOK(d.tags,7)
+    && tagOK(d.tags,8) && tagOK(d.tags,9) && tagOK(d.tags,10) && tagOK(d.tags,11)
+    && d.updatedAt == request.time;
+  }
   match /users/{uid} {
    allow get: if own(uid);
    allow create,update: if own(uid) && request.resource.data.keys().hasOnly(['schemaVersion','updatedAt'])
@@ -30,6 +44,11 @@ service cloud.firestore {
     allow read, delete: if own(uid);
     allow create,update: if own(uid) && request.resource.data.keys().hasOnly(['art','updatedAt'])
       && request.resource.data.updatedAt == request.time && artOK(request.resource.data.art,artId);
+   }
+   match /less/{artId} {
+    allow get,delete: if own(uid);
+    allow list: if own(uid) && request.query.limit != null && request.query.limit <= 100;
+    allow create,update: if own(uid) && lessOK(request.resource.data,artId);
    }
    match /follows/{artistId} {
     allow read,delete: if own(uid);

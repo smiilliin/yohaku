@@ -20,6 +20,8 @@ export function cleanNegative(raw,now=Date.now()){
 export function pruneNegatives(raw,now=Date.now()){
  return Object.fromEntries(Object.values(raw&&typeof raw==='object'?raw:{}).map(a=>cleanNegative(a,now)).filter(Boolean).sort((a,b)=>b.at-a.at).slice(0,100).map(a=>[a.id,a]));
 }
+// Account snapshots replace, rather than merge with, device guest preferences. Null means guest.
+export function effectiveNegatives(guest,account,now=Date.now()){return pruneNegatives(account===null?guest:account,now);}
 export function negativeAffinity(art,negative,vectors){
  const sameArtist=artistMatchKey(art.artist)&&artistMatchKey(art.artist)===artistMatchKey(negative.artist);
  const a=terms(art),b=terms(negative);let shared=0;

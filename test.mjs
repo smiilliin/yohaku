@@ -5,7 +5,7 @@ test('real seed filter and picture links',async()=>{const j=JSON.parse(await rea
 test('double tap timing, distance, swipe ignored',()=>{const a={x:100,y:100,t:1000};assert.equal(isDoubleTap(a,{x:104,y:99,t:1200}),true);assert.equal(isDoubleTap(a,{x:100,y:200,t:1200}),false);assert.equal(isDoubleTap(a,{x:100,y:100,t:1500}),false);});
 import {constrainPan,zoomFrom} from './gestures.mjs';import {artistKey} from './data.mjs';test('pinch zoom anchored, bounded, reset',()=>{assert.deepEqual(zoomFrom({scale:1,x:0,y:0},2,{x:10,y:20}),{scale:2,x:-10,y:-20});assert.equal(zoomFrom({scale:1,x:0,y:0},99,{x:0,y:0}).scale,4);assert.deepEqual(constrainPan({width:400,height:600},{width:400,height:600},{scale:2,x:500,y:-500}),{scale:2,x:200,y:-300});assert.deepEqual(constrainPan({width:400,height:600},{width:200,height:600},{scale:1,x:120,y:100}),{scale:1,x:0,y:0});});test('artist key and unknown exclusion',()=>{assert.equal(artistKey(' Claude Monet '),'claude monet');assert.equal(artistKey('Unknown artist'),'');});
 
-import {makeIndex,topKSimilarity,recommendBatch,artistQuery,normalized,MIX,negativeAffinity,pruneNegatives,artistMatchKey} from './recommendation.mjs';
+import {makeIndex,topKSimilarity,recommendBatch,artistQuery,normalized,MIX,negativeAffinity,pruneNegatives,artistMatchKey,effectiveNegatives} from './recommendation.mjs';
 test('recommendation preserves multiple tastes, no fabricated model data',()=>{
  const a=[1,0],b=[0,1];assert.equal(topKSimilarity(a,[a,b],1),1);assert.equal(topKSimilarity(a,[],3),null);assert.equal(makeIndex({version:1,dimension:2,items:[]}),null);
  assert.equal(MIX.filter(x=>x==='visual').length,5);assert.equal(MIX.filter(x=>x==='follow').length,2);
@@ -29,4 +29,13 @@ test('negative preference affects every slot and never removes saved or followed
  assert.deepEqual(recommendBatch([dismissed],6,{index,negative:[dismissed],random:()=>0}),[]);
  assert.ok(pruneNegatives({[dismissed.id]:{...dismissed,at:Date.now()}})[dismissed.id]);
  assert.equal(artistMatchKey('Paul Cezanne'),artistMatchKey('Paul C\u00e9zanne'));
+});
+
+test('account negative preferences replace guest map and sign-out restores only guest choices',()=>{
+ const now=Date.now(),guest={'1':{id:'1',at:now,title:'Guest artwork'}},alice={'aic_2':{id:'aic_2',at:now,title:'Alice artwork'}},bob={'met_3':{id:'met_3',at:now,title:'Bob artwork'}};
+ assert.deepEqual(Object.keys(effectiveNegatives(guest,alice,now)),['aic_2']);
+ assert.deepEqual(Object.keys(effectiveNegatives(guest,{},now)),[]);
+ assert.deepEqual(Object.keys(effectiveNegatives(guest,bob,now)),['met_3']);
+ assert.deepEqual(Object.keys(effectiveNegatives(guest,null,now)),['1']);
+ assert.deepEqual(Object.keys(guest),['1']);
 });

@@ -12,6 +12,8 @@ def package():
  expected=set(ASSETS)|{'runtime.mjs','user-config.json','catalog/manifest.json'}
  m=json.loads((PUBLIC/'catalog/manifest.json').read_text(encoding='utf-8'))
  if m.get('count',0)<1:raise ValueError('empty catalog')
+ if not re.fullmatch(r'search-[0-9a-f]{16}\.json',m.get('searchFile','')):raise ValueError('invalid search index')
+ expected.add('catalog/'+m['searchFile'])
  for s in m['shards']:
   if not re.fullmatch(r'shard-[0-9a-f]{2}-[0-9a-f]{16}\.json',s['file']):raise ValueError('invalid shard')
   expected.add('catalog/'+s['file'])

@@ -1,10 +1,11 @@
 import {shuffle,normalize,unique,artistKey} from './data.mjs';
 import {attachArtworkGestures} from './gestures.mjs';
-import {makeIndex,recommendBatch,artistQuery,isUkiyoeQuery,artistMatchKey,pruneNegatives} from './recommendation.mjs';
+import {makeIndex,recommendBatch,artistQuery,isUkiyoeQuery,artistMatchKey,pruneNegatives,effectiveNegatives} from './recommendation.mjs';
 import {pruneViews,rememberView,freshCount,visibleCard} from './view-history.mjs';
 import {HOSTED,museumArtists,museumPage,hostedCandidates} from './hosting-catalog.mjs';
-import {accountSession} from './account.mjs?v=16';
+import {accountSession} from './account.mjs?v=17';
 import {extraArtistPage,extraArtists} from './museum-extra.mjs';
+import {catalogSearchIndex,rankKeyword,searchMuseum} from './artwork-search.mjs';
 import {captureView,restoreScroll,artistBackLabel,animateTop} from './navigation.mjs';
 const el=id=>document.getElementById(id),feed=el('feed'),status=el('status'),more=el('more'),main=el('scroll-area'),pull=el('pull');
 function loadLocal(key,fallback){try{return JSON.parse(localStorage.getItem(key))??fallback;}catch{return fallback;}}
@@ -12,7 +13,7 @@ function writeLocal(key,data){try{localStorage.setItem(key,JSON.stringify(data))
 let liked=loadLocal('yohaku:likes:v1',loadLocal('yohaku:saved:v1',{})),followed=loadLocal('yohaku:artists:v1',{}),tab='discover',generation=0,state=null,seed=[],previous=new Set(),artistGeneration=0,activeArtist=null;
 const VIEW_KEY='yohaku:views:v1',NEGATIVE_KEY='yohaku:less:v1';let viewed=pruneViews(loadLocal(VIEW_KEY,{})),negative=pruneNegatives(loadLocal(NEGATIVE_KEY,{})),lastVisible=null,viewFrame=0;
 function currentViews(){viewed=pruneViews(Object.fromEntries(viewed));return viewed;}
-function currentNegative(){negative=pruneNegatives(negative);return Object.values(negative);}
+function currentNegative(){negative=pruneNegatives(negative);if(['guest','unconfigured'].includes(accountPhase))guestLess=negative;return Object.values(negative);}
 function excluded(){return new Set([...Object.keys(liked),...currentNegative().map(a=>a.id)]);}
 function recordVisible(force=false){
  if((document.hidden&&!force)||el('detail').open||el('account-dialog').open||el('less-dialog').open)return;
@@ -26,30 +27,45 @@ function recordVisible(force=false){
 function scheduleView(){if(!viewFrame)viewFrame=requestAnimationFrame(()=>{viewFrame=0;recordVisible();});}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)recordVisible(true);else scheduleView();});
 window.addEventListener('pagehide',()=>recordVisible(true));
-window.addEventListener('storage',e=>{if(e.key===VIEW_KEY){const other=pruneViews(loadLocal(VIEW_KEY,{}));for(const [id,t] of other)if(t>(viewed.get(id)||0))viewed.set(id,t);currentViews();}else if(e.key===NEGATIVE_KEY){negative=pruneNegatives(loadLocal(NEGATIVE_KEY,{}));updateLessButtons();}});
-let account=null,accountPhase='loading',accountName='',guestLikes=liked,guestFollows=followed;
+window.addEventListener('storage',e=>{if(e.key===VIEW_KEY){const other=pruneViews(loadLocal(VIEW_KEY,{}));for(const [id,t] of other)if(t>(viewed.get(id)||0))viewed.set(id,t);currentViews();}else if(e.key===NEGATIVE_KEY){guestLess=pruneNegatives(loadLocal(NEGATIVE_KEY,{}));if(['guest','unconfigured'].includes(accountPhase)){negative=guestLess;updateLessButtons();rerankAfterPreferenceSync();}}});
+let account=null,accountPhase='loading',accountName='',guestLikes=liked,guestFollows=followed,guestLess=negative,accountEpoch=0,initialAccountReady;
+const initialAccountSettled=new Promise(resolve=>{initialAccountReady=resolve;});
 let prioritySent=new Set();
 async function requestPriority(id){if(HOSTED)return;id=String(id);if(!/^\d{1,20}$/.test(id)||prioritySent.has(id))return;prioritySent.add(id);try{const r=await fetch('/api/priority?id='+encodeURIComponent(id),{method:'POST'});if(!r.ok)prioritySent.delete(id);}catch{prioritySent.delete(id);}}
 async function queueRecentLikes(){for(const art of Object.values(liked).slice(-8))await requestPriority(art.id);}
 function accountError(){el('announce').textContent='계정 동기화에 실패했어요. 다시 로그인해 주세요.';el('account-message').textContent='동기화 연결을 확인해 주세요.';}
-function accountState({phase,displayName}){accountPhase=phase;accountName=displayName;el('account-button').dataset.signedIn=String(phase==='signed-in');el('account-button').setAttribute('aria-label',phase==='signed-in'?'계정':'Google 로그인');renderAccount();}
-function renderAccount(){const b=el('account-action');b.disabled=['loading','unconfigured'].includes(accountPhase)||!account;const signed=['signed-in','error'].includes(accountPhase);b.textContent=signed?'로그아웃':'Google로 로그인';el('account-message').textContent=accountPhase==='unconfigured'?'계정 기능을 연결하는 중이에요. 지금은 기기 내 저장을 이용해요.':accountPhase==='loading'?'계정 정보를 불러오고 있어요.':signed?(accountName||'Google 계정')+(accountPhase==='error'?' · 동기화 실패':' · 좋아요와 관심 작가가 동기화돼요.'):'Google 로그인 시 이 기기의 좋아요와 관심 작가를 계정에 추가해요.';}
-function applyAccountData(l,f){if(l===null){liked=guestLikes;followed=guestFollows;}else{liked=l;followed=f;}updateLikes();updateFollows();if(tab==='collection')renderCollection();else if(tab==='artists'&&!searchQuery)renderArtists();if(accountPhase==='signed-in')queueRecentLikes();}
-const PAGE=24,BATCH=6;let total=3964,printTotal=601;const known=new Map();let recommendation=null,searchQuery='',searchResults=[],searchGeneration=0,searchController=null,searchTimer=null;
+function accountState({phase,displayName}){
+ const previous=accountPhase;accountPhase=phase;accountName=displayName;
+ if(previous!==phase)accountEpoch++;
+ if(phase!=='loading')initialAccountReady();
+ el('account-button').dataset.signedIn=String(phase==='signed-in');el('account-button').setAttribute('aria-label',phase==='signed-in'?'\uacc4\uc815':'Google \ub85c\uadf8\uc778');
+ updateLessButtons();renderAccount();if(phase==='signed-in'&&previous!==phase)rerankAfterPreferenceSync();
+}
+function renderAccount(){const b=el('account-action');b.disabled=['loading','unconfigured'].includes(accountPhase)||!account;const signed=['signed-in','error'].includes(accountPhase);b.textContent=signed?'로그아웃':'Google로 로그인';el('account-message').textContent=accountPhase==='unconfigured'?'계정 기능을 연결하는 중이에요. 지금은 기기 내 저장을 이용해요.':accountPhase==='loading'?'계정 정보를 불러오고 있어요.':signed?(accountName||'Google 계정')+(accountPhase==='error'?' · 동기화 실패':' · 좋아요, 관심 작가, 덜 추천하기가 동기화돼요.'):'Google 로그인 시 이 기기의 좋아요, 관심 작가, 덜 추천하기를 계정에 추가해요.';}
+function applyAccountData(l,f,n){
+ const old=Object.keys(negative).sort().join('|');
+ if(l===null){liked=guestLikes;followed=guestFollows;negative=effectiveNegatives(guestLess,null);}
+ else{liked=l;followed=f;negative=effectiveNegatives(guestLess,n||{});}
+ updateLikes();updateFollows();updateLessButtons();
+ if(tab==='collection')renderCollection();else if(tab==='artists'&&searchMode==='artist'&&!searchQuery)renderArtists();
+ if(accountPhase==='signed-in')queueRecentLikes();
+ if(old!==Object.keys(negative).sort().join('|')&&accountPhase!=='loading')rerankAfterPreferenceSync();
+}
+const PAGE=24,BATCH=6;let total=3964,printTotal=601;const known=new Map();let recommendation=null,searchQuery='',searchResults=[],searchGeneration=0,searchController=null,searchTimer=null,searchMode='artist',artworkQuery='',artworkState=null;
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
 new ResizeObserver(()=>document.documentElement.style.setProperty('--feed-height',main.clientHeight+'px')).observe(main);
 function remember(arts){for(const a of arts)known.set(a.id,a);return arts;}
 function updateLikes(){for(const b of document.querySelectorAll('.like')){const yes=Boolean(liked[b.dataset.id]);b.setAttribute('aria-pressed',String(yes));b.setAttribute('aria-label',yes?'좋아요 취소':'좋아요');}}
-function updateLessButtons(){for(const b of document.querySelectorAll('.less-recommend')){const yes=Boolean(negative[b.dataset.id]);b.setAttribute('aria-pressed',String(yes));b.setAttribute('aria-label',yes?'\ucd94\ucc9c \uc904\uc774\uae30 \ucde8\uc18c':'\uc774 \uc791\ud488 \ub35c \ucd94\ucc9c\ud558\uae30');b.title=b.getAttribute('aria-label');}}
+function updateLessButtons(){for(const b of document.querySelectorAll('.less-recommend')){const yes=Boolean(negative[b.dataset.id]);b.disabled=['loading','error'].includes(accountPhase);b.setAttribute('aria-pressed',String(yes));b.setAttribute('aria-label',yes?'\ucd94\ucc9c \uc904\uc774\uae30 \ucde8\uc18c':'\uc774 \uc791\ud488 \ub35c \ucd94\ucc9c\ud558\uae30');b.title=b.getAttribute('aria-label');}}
 function followKey(name){const key=artistKey(name),match=artistMatchKey(name);return key&&(Object.keys(followed).find(k=>artistMatchKey(k)===match)||key);}
 function updateFollows(){for(const b of document.querySelectorAll('.follow')){const yes=Boolean(followed[followKey(b.dataset.name)]);b.setAttribute('aria-pressed',String(yes));b.setAttribute('aria-label',b.dataset.name+(yes?' 팔로우 취소':' 팔로우'));b.textContent=yes?'팔로잉':'＋ 팔로우';}}
 function like(art,item,force=false){if(accountPhase==='loading'||accountPhase==='error')return;const was=Boolean(liked[art.id]);if(was&&!force)delete liked[art.id];else liked[art.id]=art;if(accountPhase==='signed-in'){if(was!==Boolean(liked[art.id]))account.setLike(art,Boolean(liked[art.id])).catch(accountError);}else{guestLikes=liked;writeLocal('yohaku:likes:v1',liked);}if(!was&&liked[art.id])requestPriority(art.id);updateLikes();el('announce').textContent=liked[art.id]?'좋아요 표시됨':'좋아요 취소됨';if(liked[art.id]&&item){const f=item.querySelector('.heart-flash');f.classList.remove('show');void f.offsetWidth;f.classList.add('show');}if(tab==='collection'&&!liked[art.id])renderCollection();}
-function toggleFollow(art){if(accountPhase==='loading'||accountPhase==='error')return;const key=followKey(art.artist);if(!key)return;const storedName=followed[key]?.name||art.artist;if(followed[key])delete followed[key];else followed[key]={name:art.artist,art};if(accountPhase==='signed-in')account.setFollow(storedName,Boolean(followed[key])).catch(accountError);else{guestFollows=followed;writeLocal('yohaku:artists:v1',followed);}updateFollows();el('announce').textContent=followed[key]?art.artist+' 팔로우':'팔로우 취소';if(tab==='artists'&&!searchQuery)renderArtists();}
+function toggleFollow(art){if(accountPhase==='loading'||accountPhase==='error')return;const key=followKey(art.artist);if(!key)return;const storedName=followed[key]?.name||art.artist;if(followed[key])delete followed[key];else followed[key]={name:art.artist,art};if(accountPhase==='signed-in')account.setFollow(storedName,Boolean(followed[key])).catch(accountError);else{guestFollows=followed;writeLocal('yohaku:artists:v1',followed);}updateFollows();el('announce').textContent=followed[key]?art.artist+' 팔로우':'팔로우 취소';if(tab==='artists'&&searchMode==='artist'&&!searchQuery)renderArtists();}
 function detail(art){const d=el('detail-content');d.replaceChildren();const img=node('img');img.src=art.image;img.alt=art.title;d.append(img,node('h2',art.title),node('p',[art.artist,art.date].filter(Boolean).join(' · ')),node('p',art.museum+' · CC0'));const a=node('a','미술관 원본 정보 보기');a.href=art.source;a.target='_blank';a.rel='noopener noreferrer';d.append(a);el('detail').showModal();}
-function card(art,{large=false}={}){const item=el('art-template').content.firstElementChild.cloneNode(true),img=item.querySelector('.painting'),amb=item.querySelector('.ambient-image'),surface=item.querySelector('.art-image');item.dataset.id=art.id;img.addEventListener('load',scheduleView,{once:true});img.src=art.image;img.alt=art.title+' — '+art.artist;amb.src=art.image;const grid=!large&&['artist','collection'].includes(tab);surface.setAttribute('aria-label',art.title+(grid?' — 크게 보기':' — 두 번 눌러 좋아요, 두 손가락으로 확대'));img.addEventListener('error',()=>{img.style.visibility='hidden';amb.style.visibility='hidden';item.querySelector('.image-error').hidden=false;},{once:true});if(grid)surface.addEventListener('click',()=>openViewer(art.id));else attachArtworkGestures(surface,img,item.querySelector('.zoom-reset'),()=>like(art,item,true));
+function card(art,{large=false}={}){const item=el('art-template').content.firstElementChild.cloneNode(true),img=item.querySelector('.painting'),amb=item.querySelector('.ambient-image'),surface=item.querySelector('.art-image');item.dataset.id=art.id;img.addEventListener('load',scheduleView,{once:true});img.src=art.image;img.alt=art.title+' — '+art.artist;amb.src=art.image;const grid=!large&&(['artist','collection'].includes(tab)||(tab==='artists'&&searchMode==='artwork'));surface.setAttribute('aria-label',art.title+(grid?' — 크게 보기':' — 두 번 눌러 좋아요, 두 손가락으로 확대'));img.addEventListener('error',()=>{img.style.visibility='hidden';amb.style.visibility='hidden';item.querySelector('.image-error').hidden=false;},{once:true});if(grid)surface.addEventListener('click',()=>openViewer(art.id));else attachArtworkGestures(surface,img,item.querySelector('.zoom-reset'),()=>like(art,item,true));
  item.querySelector('h2').textContent=art.title;item.querySelector('.caption-title').addEventListener('click',()=>detail(art));const artist=item.querySelector('.artist-name');artist.textContent=art.artist;artist.disabled=!artistKey(art.artist);artist.addEventListener('click',()=>{if(large&&viewer.open)closeViewer(()=>openArtist(art.artist));else openArtist(art.artist);});item.querySelector('.art-date').textContent=art.date?' · '+art.date:'';
  const f=item.querySelector('.follow'),key=followKey(art.artist);f.hidden=!key;f.dataset.artist=key;f.dataset.name=art.artist;f.setAttribute('aria-pressed',String(Boolean(followed[key])));f.setAttribute('aria-label',art.artist+(followed[key]?' 팔로우 취소':' 팔로우'));f.textContent=followed[key]?'팔로잉':'＋ 팔로우';f.addEventListener('click',()=>toggleFollow(art));
- const b=item.querySelector('.like');b.dataset.id=art.id;b.setAttribute('aria-pressed',String(Boolean(liked[art.id])));b.setAttribute('aria-label',liked[art.id]?'좋아요 취소':'좋아요');b.addEventListener('click',()=>like(art,item));const less=item.querySelector('.less-recommend');less.dataset.id=art.id;less.hidden=tab!=='discover'||large;less.setAttribute('aria-pressed',String(Boolean(negative[art.id])));less.setAttribute('aria-label',negative[art.id]?'\ucd94\ucc9c \uc904\uc774\uae30 \ucde8\uc18c':'\uc774 \uc791\ud488 \ub35c \ucd94\ucc9c\ud558\uae30');less.title=less.getAttribute('aria-label');less.addEventListener('click',()=>askLess(art,item));return item;}
+ const b=item.querySelector('.like');b.dataset.id=art.id;b.setAttribute('aria-pressed',String(Boolean(liked[art.id])));b.setAttribute('aria-label',liked[art.id]?'좋아요 취소':'좋아요');b.addEventListener('click',()=>like(art,item));const less=item.querySelector('.less-recommend');less.dataset.id=art.id;less.disabled=['loading','error'].includes(accountPhase);less.hidden=tab!=='discover'||large;less.setAttribute('aria-pressed',String(Boolean(negative[art.id])));less.setAttribute('aria-label',negative[art.id]?'\ucd94\ucc9c \uc904\uc774\uae30 \ucde8\uc18c':'\uc774 \uc791\ud488 \ub35c \ucd94\ucc9c\ud558\uae30');less.title=less.getAttribute('aria-label');less.addEventListener('click',()=>askLess(art,item));return item;}
 let pendingLess=null;
 function rerankTail(item){
  if(tab!=='discover'||!state)return;
@@ -64,21 +80,51 @@ function rerankTail(item){
  state.pool=unique([...state.pool,...returned]);
  state.cursor=state.shown.length;state.preferencesDirty=true;loadMore();
 }
+function rerankAfterPreferenceSync(){
+ if(tab!=='discover'||!state||refreshing||restoringView)return;
+ const cards=[...feed.querySelectorAll('.card[data-id]')],visible=visibleCard(cards,main)||cards[0];
+ if(visible)rerankTail(visible);
+}
+function saveLessPreference(pref,yes){
+ if(['loading','error'].includes(accountPhase)||accountPhase==='signed-in'&&!account)return false;
+ const prior=negative[pref.id],epoch=accountEpoch;
+ if(yes)negative=pruneNegatives({...negative,[pref.id]:pref});else delete negative[pref.id];
+ if(accountPhase==='signed-in'){
+  const onError=()=>{
+   // Never write to another account or resurrect a newer choice after a failed write.
+   if(accountEpoch===epoch&&accountPhase==='signed-in'&&(yes?negative[pref.id]?.at===pref.at:!negative[pref.id])){
+    if(prior)negative={...negative,[pref.id]:prior};else delete negative[pref.id];
+    updateLessButtons();rerankAfterPreferenceSync();
+   }
+   accountError();
+  };
+  try{account.setLess(pref,yes).catch(onError);}catch{onError();return false;}
+ }else{guestLess=negative;writeLocal(NEGATIVE_KEY,guestLess);}
+ updateLessButtons();return true;
+}
 function askLess(art,item){
- if(tab!=='discover')return;
+ if(tab!=='discover'||['loading','error'].includes(accountPhase))return;
  if(negative[art.id]){
-  delete negative[art.id];writeLocal(NEGATIVE_KEY,negative);updateLessButtons();rerankTail(item);
-  el('announce').textContent='\ucd94\ucc9c \uc904\uc774\uae30\ub97c \ucde8\uc18c\ud588\uc5b4\uc694.';return;
+  if(saveLessPreference(negative[art.id],false)){
+   rerankTail(item);el('announce').textContent='\ucd94\ucc9c \uc904\uc774\uae30\ub97c \ucde8\uc18c\ud588\uc5b4\uc694.';
+  }
+  return;
  }
- recordVisible();pendingLess={art,item};el('less-title').textContent=art.title;el('less-dialog').showModal();
+ recordVisible();pendingLess={art,item,epoch:accountEpoch};el('less-title').textContent=art.title;
+ el('less-description').textContent=accountPhase==='signed-in'
+  ?'\ub85c\uadf8\uc778\ud55c \ubaa8\ub4e0 \uae30\uae30\uc5d0\uc11c \ube44\uc2b7\ud55c \uc791\ud488\uc744 \ub35c \ucd94\ucc9c\ud574\uc694. \uc88b\uc544\uc694\uc640 \uad00\uc2ec \uc791\uac00\ub294 \uadf8\ub300\ub85c \uc720\uc9c0\ub3fc\uc694.'
+  :'\uc774 \uae30\uae30\uc5d0\uc11c \ube44\uc2b7\ud55c \uc791\ud488\uc744 \ub35c \ucd94\ucc9c\ud574\uc694. \uc88b\uc544\uc694\uc640 \uad00\uc2ec \uc791\uac00\ub294 \uadf8\ub300\ub85c \uc720\uc9c0\ub3fc\uc694.';
+ el('less-dialog').showModal();
 }
 el('less-cancel').addEventListener('click',()=>el('less-dialog').close());
 el('less-confirm').addEventListener('click',()=>{
  if(!pendingLess)return;
- const {art,item}=pendingLess;
- negative=pruneNegatives({...negative,[art.id]:{id:art.id,at:Date.now(),title:art.title,artist:art.artist,tags:art.tags}});
- writeLocal(NEGATIVE_KEY,negative);el('less-dialog').close();updateLessButtons();rerankTail(item);
- el('announce').textContent='\ube44\uc2b7\ud55c \uc791\ud488\uc758 \ucd94\ucc9c\uc744 \uc904\uc600\uc5b4\uc694.';
+ const {art,item,epoch}=pendingLess;
+ if(epoch!==accountEpoch){el('less-dialog').close();return;}
+ if(saveLessPreference({id:art.id,at:Date.now(),title:art.title,artist:art.artist,tags:art.tags},true)){
+  el('less-dialog').close();rerankTail(item);
+  el('announce').textContent='\ube44\uc2b7\ud55c \uc791\ud488\uc758 \ucd94\ucc9c\uc744 \uc904\uc600\uc5b4\uc694.';
+ }
 });
 el('less-dialog').addEventListener('close',()=>{pendingLess=null;scheduleView();});
 const viewer=el('gallery-viewer'),viewerScroll=el('viewer-scroll'),viewerFeed=el('viewer-feed'),viewerCount=el('viewer-count');
@@ -97,7 +143,7 @@ function updateViewerCount(){
  viewerCount.textContent=cards.length?(index+1)+' / '+cards.length:'';
 }
 function openViewer(id,fromHistory=false){
- if(!['artist','collection'].includes(tab)||viewer.open)return;
+ if(!(['artist','collection'].includes(tab)||(tab==='artists'&&searchMode==='artwork'))||viewer.open)return;
  const arts=viewerArts(),index=arts.findIndex(x=>x.id===String(id));if(index<0)return;
  viewerSource=tab;viewerAfterClose=null;viewerClosing=false;viewerFeed.replaceChildren(...arts.map(a=>card(a,{large:true})));
  if(!fromHistory)history.pushState({...history.state,yohakuViewer:String(id)},'');
@@ -130,12 +176,85 @@ function localMatches(q){const needle=artistMatchKey(artistQuery(q));const map=n
 function drawSearch(results,message=''){const list=el('artist-result-list');if(!list)return;list.replaceChildren();for(const entry of results)list.append(artistRow(entry));if(message)list.append(node('p',message,'search-note'));else if(!results.length)list.append(node('div','검색 결과가 없어요. 영문 작가 이름을 시도해보세요.','empty'));}
 async function searchArtists(q){
  const token=++searchGeneration;searchController?.abort();searchController=new AbortController();searchQuery=q.trim().slice(0,160);
- if(tab!=='artists')return;if(!searchQuery){searchResults=[];drawSearch(Object.values(followed).reverse(),Object.keys(followed).length?'':'관심 있는 작가를 검색해 보세요.');return;}
+ if(tab!=='artists'||searchMode!=='artist')return;if(!searchQuery){searchResults=[];drawSearch(Object.values(followed).reverse(),Object.keys(followed).length?'':'관심 있는 작가를 검색해 보세요.');return;}
  if(isUkiyoeQuery(searchQuery)){searchResults=['Katsushika Hokusai','Utagawa Hiroshige','Kitagawa Utamaro'].map(name=>({name,info:'浮世絵 · Ukiyo-e'}));drawSearch(searchResults);return;} const local=localMatches(searchQuery);searchResults=local;drawSearch(local,'검색 중…');if(searchQuery.length<2)return;
- try{const u=new URL('/api/artists',location.origin);u.searchParams.set('name',artistQuery(searchQuery));const j=HOSTED?await museumArtists(artistQuery(searchQuery),searchController.signal):await Promise.allSettled([fetch(u,{signal:searchController.signal}).then(r=>{if(!r.ok)throw Error('artist search');return r.json();}),extraArtists(artistQuery(searchQuery),searchController.signal)]).then(([cma,extra])=>{if(cma.status==='rejected'&&extra.status==='rejected')throw cma.reason;return {data:[...(cma.status==='fulfilled'?cma.value.data||[]:[]),...(extra.status==='fulfilled'?extra.value:[])]};});if(token!==searchGeneration||tab!=='artists')return;const results=new Map(local.map(x=>[artistMatchKey(x.name),x]));for(const c of j.data||[]){const key=artistMatchKey(c.name);if(key&&!results.has(key))results.set(key,{name:c.name,info:[c.nationality,c.birth_year&&c.death_year?c.birth_year+'–'+c.death_year:''].filter(Boolean).join(' · ')});}searchResults=[...results.values()].slice(0,40);drawSearch(searchResults);}
- catch(e){if(e.name!=='AbortError'&&token===searchGeneration&&tab==='artists')drawSearch(local,'미술관 연결이 불안정해요. 현재 확보한 작가만 표시합니다.');}
+ try{const u=new URL('/api/artists',location.origin);u.searchParams.set('name',artistQuery(searchQuery));const j=HOSTED?await museumArtists(artistQuery(searchQuery),searchController.signal):await Promise.allSettled([fetch(u,{signal:searchController.signal}).then(r=>{if(!r.ok)throw Error('artist search');return r.json();}),extraArtists(artistQuery(searchQuery),searchController.signal)]).then(([cma,extra])=>{if(cma.status==='rejected'&&extra.status==='rejected')throw cma.reason;return {data:[...(cma.status==='fulfilled'?cma.value.data||[]:[]),...(extra.status==='fulfilled'?extra.value:[])]};});if(token!==searchGeneration||tab!=='artists'||searchMode!=='artist')return;const results=new Map(local.map(x=>[artistMatchKey(x.name),x]));for(const c of j.data||[]){const key=artistMatchKey(c.name);if(key&&!results.has(key))results.set(key,{name:c.name,info:[c.nationality,c.birth_year&&c.death_year?c.birth_year+'–'+c.death_year:''].filter(Boolean).join(' · ')});}searchResults=[...results.values()].slice(0,40);drawSearch(searchResults);}
+ catch(e){if(e.name!=='AbortError'&&token===searchGeneration&&tab==='artists'&&searchMode==='artist')drawSearch(local,'미술관 연결이 불안정해요. 현재 확보한 작가만 표시합니다.');}
 }
-function renderArtists(){feed.replaceChildren();status.textContent='';more.hidden=true;const form=node('form',null,'artist-search'),input=node('input');input.type='search';input.placeholder='작가 이름 검색';input.setAttribute('aria-label','작가 이름 검색');input.autocomplete='off';input.maxLength=160;input.value=searchQuery;const b=node('button','검색');b.type='submit';form.append(input,b);form.addEventListener('submit',e=>{e.preventDefault();clearTimeout(searchTimer);searchArtists(input.value);});input.addEventListener('input',()=>{searchQuery=input.value;clearTimeout(searchTimer);searchTimer=setTimeout(()=>searchArtists(input.value),300);});const list=node('div');list.id='artist-result-list';feed.append(form,list);if(searchQuery){drawSearch(searchResults);searchArtists(searchQuery);}else drawSearch(Object.values(followed).reverse(),Object.keys(followed).length?'':'관심 있는 작가를 검색해 보세요.');}
+const ARTWORK_PAGE=24;
+function artSearchValid(s){return tab==='artists'&&searchMode==='artwork'&&artworkState===s&&artworkQuery===s.query;}
+function artworkResults(s,reset=false){
+ if(!artSearchValid(s))return;
+ const grid=el('artwork-result-list'),note=el('artwork-search-note'),next=el('artwork-search-more');
+ if(!grid||!note||!next)return;
+ if(reset)grid.replaceChildren();
+ const seen=new Set([...grid.querySelectorAll('.card[data-id]')].map(c=>c.dataset.id));
+ for(const art of s.arts.slice(0,s.visible))if(!seen.has(art.id)){grid.append(card(art));seen.add(art.id);}
+ if(s.loading)note.textContent='\uacf5\uac1c \uc791\ud488\uc744 \ucc3e\ub294 \uc911\u2026';
+ else if(!s.query)note.textContent='\uc791\ud488 \uc81c\ubaa9, \uc8fc\uc81c, \uc791\uac00 \uc774\ub984\uc73c\ub85c \uac80\uc0c9\ud574 \ubcf4\uc138\uc694.';
+ else if(!s.arts.length)note.textContent=s.remote?'\uac80\uc0c9 \uacb0\uacfc\uac00 \uc5c6\uc5b4\uc694. \ub2e4\ub978 \ud0a4\uc6cc\ub4dc\ub97c \uc2dc\ub3c4\ud574 \ubcf4\uc138\uc694.':'\uc218\uc9d1\ub41c \uc791\ud488\uc5d0 \uc5c6\uc5b4\uc694. \uac80\uc0c9 \ubc84\ud2bc\uc744 \ub20c\ub7ec \ubbf8\uc220\uad00\uc5d0\uc11c\ub3c4 \ucc3e\uc544 \ubcf4\uc138\uc694.';
+ else note.textContent=s.arts.length+'\uc810'+(s.remote?'':' \u00b7 \uc218\uc9d1\ub41c \uc791\ud488, \uac80\uc0c9 \ubc84\ud2bc\uc73c\ub85c \ubbf8\uc220\uad00 \uac80\uc0c9');
+ if(s.partial||s.indexError)note.textContent+=(note.textContent?' \u00b7 ':'')+'\uc77c\ubd80 \uacb0\uacfc\ub97c \ubd88\ub7ec\uc624\uc9c0 \ubabb\ud588\uc5b4\uc694.';
+ next.hidden=s.loading||!(s.arts.length>s.visible||(s.remote&&s.hasMore));
+ appendViewerCards();
+}
+async function remoteArtworkResults(s){
+ if(!artSearchValid(s)||s.loading)return;
+ if(s.controller.signal.aborted){s.controller=new AbortController();searchController=s.controller;}
+ s.remote=true;s.loading=true;artworkResults(s);
+ try{
+  const page=await searchMuseum(s.query,s.offsets,s.controller.signal);
+  if(!artSearchValid(s))return;
+  s.arts=remember(unique([...s.arts,...page.arts]));s.offsets=page.offsets;s.hasMore=page.hasMore;s.partial=page.partial;
+ }catch(e){if(!artSearchValid(s)||e.name==='AbortError')return;s.partial=true;s.hasMore=true;}
+ finally{if(artSearchValid(s)){s.loading=false;artworkResults(s);}}
+}
+async function searchArtworks(q,submit=false){
+ const query=String(q||'').trim().slice(0,120);artworkQuery=query;
+ if(tab!=='artists'||searchMode!=='artwork')return;
+ let s=artworkState;
+ if(s?.query===query&&!s.controller.signal.aborted){
+  if(submit&&!s.loading&&!s.remote&&query)await remoteArtworkResults(s);
+  return;
+ }
+ ++searchGeneration;searchController?.abort();searchController=new AbortController();
+ s={query,arts:[],visible:ARTWORK_PAGE,offsets:{painting:0,woodblock:0},remote:false,hasMore:false,loading:Boolean(query),partial:false,indexError:false,controller:searchController};
+ artworkState=s;artworkResults(s,true);
+ if(!query)return;
+ try{const catalog=await catalogSearchIndex();if(!artSearchValid(s)||s.controller.signal.aborted)return;s.arts=remember(rankKeyword([...catalog,...known.values(),...Object.values(liked)],query));}
+ catch{if(!artSearchValid(s)||s.controller.signal.aborted)return;s.indexError=true;s.arts=remember(rankKeyword([...known.values(),...Object.values(liked)],query));}
+ finally{if(artSearchValid(s)&&!s.controller.signal.aborted){s.loading=false;artworkResults(s);}}
+ if(submit&&artSearchValid(s))await remoteArtworkResults(s);
+}
+function artworkMore(){
+ const s=artworkState;if(!s||!artSearchValid(s)||s.loading)return;
+ if(s.arts.length>s.visible){s.visible+=ARTWORK_PAGE;artworkResults(s);return;}
+ if(s.remote&&s.hasMore){s.visible+=ARTWORK_PAGE;remoteArtworkResults(s);}
+}
+function renderArtists(){
+ feed.replaceChildren();status.textContent='';more.hidden=true;document.body.dataset.searchMode=searchMode;
+ const modes=node('div',null,'search-modes');modes.setAttribute('role','group');modes.setAttribute('aria-label','\uac80\uc0c9 \uc720\ud615');
+ for(const [mode,label] of [['artist','\uc791\uac00'],['artwork','\uc791\ud488']]){
+  const b=node('button',label);b.type='button';b.dataset.mode=mode;b.setAttribute('aria-pressed',String(mode===searchMode));
+  b.addEventListener('click',()=>{if(mode!==searchMode){clearTimeout(searchTimer);searchController?.abort();searchGeneration++;searchMode=mode;renderArtists();main.scrollTop=0;}});modes.append(b);
+ }
+ const form=node('form',null,'artist-search'),input=node('input');input.type='search';input.enterKeyHint='search';
+ input.placeholder=searchMode==='artist'?'\uc791\uac00 \uc774\ub984 \uac80\uc0c9':'\uc791\ud488 \uc81c\ubaa9 \ub610\ub294 \ud0a4\uc6cc\ub4dc';input.setAttribute('aria-label',input.placeholder);input.autocomplete='off';input.maxLength=searchMode==='artist'?160:120;input.value=searchMode==='artist'?searchQuery:artworkQuery;
+ const b=node('button','\uac80\uc0c9');b.type='submit';form.append(input,b);
+ form.addEventListener('submit',e=>{e.preventDefault();input.blur();clearTimeout(searchTimer);if(searchMode==='artwork'){if(artworkState?.query===input.value.trim()&&artworkState.loading){artworkState.controller.abort();artworkState=null;}searchArtworks(input.value,true);}else searchArtists(input.value);});
+ input.addEventListener('input',()=>{clearTimeout(searchTimer);searchController?.abort();searchGeneration++;if(searchMode==='artwork'){artworkQuery=input.value.trim();searchTimer=setTimeout(()=>searchArtworks(input.value),300);}else{searchQuery=input.value;searchTimer=setTimeout(()=>searchArtists(input.value),300);}});
+ feed.append(modes,form);
+ if(searchMode==='artist'){
+  const list=node('div');list.id='artist-result-list';feed.append(list);
+  if(searchQuery){drawSearch(searchResults);searchArtists(searchQuery);}else drawSearch(Object.values(followed).reverse(),Object.keys(followed).length?'':'\uad00\uc2ec \uc788\ub294 \uc791\uac00\ub97c \uac80\uc0c9\ud574 \ubcf4\uc138\uc694.');
+ }else{
+  const note=node('p',null,'search-note');note.id='artwork-search-note';note.setAttribute('role','status');
+  const grid=node('div',null,'artwork-result-grid');grid.id='artwork-result-list';grid.setAttribute('aria-label','\uc791\ud488 \uac80\uc0c9 \uacb0\uacfc');
+  const next=node('button','\ub354 \ubcf4\uae30','more');next.id='artwork-search-more';next.hidden=true;next.addEventListener('click',artworkMore);feed.append(note,grid,next);
+  if(artworkState?.query===artworkQuery&&!artworkState.loading){artworkResults(artworkState,true);}
+  else searchArtworks(artworkQuery);
+ }
+}
 function selectTab(next){tab=next;document.body.dataset.tab=tab;for(const b of document.querySelectorAll('.tab')){const yes=b.dataset.tab===tab||(tab==='artist'&&b.dataset.tab==='artists');b.classList.toggle('active',yes);if(yes)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}}
 let artistReturn=null,restoringView=false,refreshing=false,refreshTicket=0,lastRefreshAt=0;
 function setTab(next){
@@ -152,7 +271,12 @@ function restoreArtistOrigin(){
  const interrupted=Boolean(saved.state?.loading);restoringView=true;selectTab(saved.tab);
  if(saved.tab==='discover'&&saved.state){generation++;state=saved.state;state.controller=new AbortController();state.loading=false;}
  feed.replaceChildren(...saved.nodes);status.textContent=saved.status;more.hidden=saved.moreHidden;
- if(saved.tab==='artists'&&!searchQuery)renderArtists();
+ if(saved.tab==='artists'&&searchMode==='artist'&&!searchQuery)renderArtists();
+ if(saved.tab==='artists'&&searchMode==='artwork'&&artworkState?.loading&&artworkState.controller.signal.aborted){
+  const interrupted=artworkState;interrupted.loading=false;
+  if(!interrupted.arts.length&&!interrupted.remote){artworkState=null;searchArtworks(interrupted.query);}
+  else {interrupted.hasMore=interrupted.remote;artworkResults(interrupted);}
+ }
  if(saved.tab==='collection')renderCollection();
  updateLikes();updateFollows();
  restoreScroll(main,feed,saved,()=>{restoringView=false;scheduleView();if(tab==='discover'&&interrupted){status.textContent='';loadMore();}});
@@ -166,7 +290,7 @@ async function openArtist(name,fromHistory=false){
    if(tab==='discover'){generation++;state?.controller.abort();}
    if(!fromHistory)history.pushState({yohakuArtist:true,name},'');
  }else if(history.state?.yohakuArtist)history.replaceState({yohakuArtist:true,name},'');
- searchController?.abort();clearTimeout(searchTimer);state?.controller.abort();const token=++artistGeneration;selectTab('artist');activeArtist={name,skip:0,total:Infinity,seen:new Set(),loading:false,done:false,token};feed.replaceChildren();status.textContent='';more.hidden=true;main.scrollTop=0;const bar=node('div',null,'artist-bar'),back=node('button',artistBackLabel(artistReturn?.tab),'artist-back'),h=node('h2',name);back.addEventListener('click',artistBack);const f=node('button',followed[followKey(name)]?'팔로잉':'＋ 팔로우','follow');f.dataset.artist=artistKey(name);f.dataset.name=name;f.setAttribute('aria-pressed',String(Boolean(followed[followKey(name)])));f.addEventListener('click',()=>toggleFollow([...known.values()].find(a=>artistMatchKey(a.artist)===artistMatchKey(name))||{artist:name}));bar.append(back,h,f);feed.append(bar);const candidates=[...known.values(),...Object.values(liked),...Object.values(followed).map(x=>x.art)].filter(a=>a?.id&&a?.image&&artistMatchKey(a.artist)===artistMatchKey(name));for(const a of unique(candidates,activeArtist.seen))feed.append(card(a));
+ searchController?.abort();clearTimeout(searchTimer);state?.controller.abort();const token=++artistGeneration;selectTab('artist');activeArtist={name,skip:0,total:Infinity,seen:new Set(),loading:false,done:false,token};feed.replaceChildren();status.textContent='';more.hidden=true;main.scrollTop=0;const bar=node('div',null,'artist-bar'),back=node('button',artistReturn?.tab==='artists'&&searchMode==='artwork'?'‹ 검색 결과':artistBackLabel(artistReturn?.tab),'artist-back'),h=node('h2',name);back.addEventListener('click',artistBack);const f=node('button',followed[followKey(name)]?'팔로잉':'＋ 팔로우','follow');f.dataset.artist=artistKey(name);f.dataset.name=name;f.setAttribute('aria-pressed',String(Boolean(followed[followKey(name)])));f.addEventListener('click',()=>toggleFollow([...known.values()].find(a=>artistMatchKey(a.artist)===artistMatchKey(name))||{artist:name}));bar.append(back,h,f);feed.append(bar);const candidates=[...known.values(),...Object.values(liked),...Object.values(followed).map(x=>x.art)].filter(a=>a?.id&&a?.image&&artistMatchKey(a.artist)===artistMatchKey(name));for(const a of unique(candidates,activeArtist.seen))feed.append(card(a));
  const gallery=activeArtist;const extra=extraArtistPage(name).then(arts=>{if(tab==='artist'&&activeArtist===gallery){for(const a of unique(remember(arts),gallery.seen))feed.append(card(a));appendViewerCards();if(gallery.seen.size)status.textContent='';}}).catch(()=>{});
  await Promise.allSettled([loadArtist(),extra]);}
 async function loadArtist(){const s=activeArtist;if(tab!=='artist'||!s||s.loading||s.done)return;s.loading=true;more.hidden=true;status.textContent='작품을 가져오는 중…';try{const j=await requestPage(s.skip,undefined,s.name);if(tab!=='artist'||s.token!==artistGeneration)return;s.total=Number(j.info?.total)||0;s.skip+=PAGE;const arts=remember(j.arts.filter(a=>artistMatchKey(a.artist)===artistMatchKey(s.name)));for(const a of unique(arts,s.seen))feed.append(card(a));s.done=s.skip>=s.total;status.textContent=s.seen.size===0?'이 작가의 공개 작품을 찾을 수 없어요.':'';more.hidden=s.done;appendViewerCards();}catch{if(tab==='artist'&&s.token===artistGeneration){status.textContent='미술관 연결이 불안정해요. 현재 확보한 작품만 표시하고 있어요.';more.hidden=false;}}finally{s.loading=false;}}
@@ -254,8 +378,9 @@ main.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button===0
 let ticking=false;main.addEventListener('scroll',()=>{scheduleView();if(ticking||restoringView||refreshing)return;ticking=true;requestAnimationFrame(()=>{ticking=false;if(main.scrollHeight-main.scrollTop-main.clientHeight<2.5*main.clientHeight){if(tab==='discover')loadMore();else if(tab==='artist')loadArtist();}});},{passive:true});
 document.addEventListener('keydown',e=>{if(tab!=='discover'||document.querySelector('dialog[open]')||e.altKey||e.ctrlKey||e.metaKey)return;if(e.key==='r'||e.key==='R'){refreshDiscover(true);e.preventDefault();}else if(['ArrowDown','PageDown','ArrowUp','PageUp'].includes(e.key)){e.preventDefault();main.scrollBy({top:(e.key==='ArrowDown'||e.key==='PageDown'?1:-1)*main.clientHeight,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});}});
 el('detail').addEventListener('close',scheduleView);el('account-dialog').addEventListener('close',scheduleView);el('close-detail').addEventListener('click',()=>el('detail').close());el('detail').addEventListener('click',e=>{if(e.target===el('detail'))el('detail').close();});el('home').addEventListener('click',()=>setTab('discover'));more.addEventListener('click',()=>tab==='artist'?loadArtist():loadMore());document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));
-try{const r=await fetch('./seed.json');if(r.ok){const j=await r.json();seed=remember(unique(j.data.map(normalize).filter(Boolean)));total=Number(j.info?.total)||total;}}catch{}try{const r=await fetch('./print-seed.json');if(r.ok){const j=await r.json();seed=unique([...seed,...remember(j.data.map(normalize).filter(Boolean))]);printTotal=Number(j.info?.total)||printTotal;}}catch{}reset();
+try{const r=await fetch('./seed.json');if(r.ok){const j=await r.json();seed=remember(unique(j.data.map(normalize).filter(Boolean)));total=Number(j.info?.total)||total;}}catch{}try{const r=await fetch('./print-seed.json');if(r.ok){const j=await r.json();seed=unique([...seed,...remember(j.data.map(normalize).filter(Boolean))]);printTotal=Number(j.info?.total)||printTotal;}}catch{}
 el('account-button').addEventListener('click',()=>{renderAccount();el('account-dialog').showModal();});el('account-close').addEventListener('click',()=>el('account-dialog').close());el('account-action').addEventListener('click',async()=>{if(!account)return;try{if(['signed-in','error'].includes(accountPhase))await account.signOut();else await account.signIn();el('account-dialog').close();}catch(e){accountError();}});
-accountSession({onState:accountState,onData:applyAccountData,guestData:()=>({likes:guestLikes,follows:guestFollows}),onError:accountError}).then(a=>{account=a;renderAccount();}).catch(()=>accountState({phase:'unconfigured',displayName:''}));
+accountSession({onState:accountState,onData:applyAccountData,guestData:()=>({likes:guestLikes,follows:guestFollows,less:guestLess}),onError:accountError}).then(a=>{account=a;renderAccount();}).catch(()=>accountState({phase:'unconfigured',displayName:''}));
+await Promise.race([initialAccountSettled,new Promise(resolve=>setTimeout(resolve,2500))]);reset();
 queueRecentLikes();
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});

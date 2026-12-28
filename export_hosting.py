@@ -4,7 +4,7 @@ from firestore_common import MODEL,DIM,COLLECTION,db_client,vector_values,artist
 from catalog_policy import eligible,compact
 ROOT=Path(__file__).resolve().parent
 PUBLIC=ROOT/'hosting-public'
-ASSETS=('index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','view-history.mjs','hosting-catalog.mjs','museum-extra.mjs','aic-111436.jpg','seed.json','print-seed.json','manifest.webmanifest','icon.svg','icon-180.png','icon-192.png','icon-512.png','sw.js')
+ASSETS=('index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','view-history.mjs','hosting-catalog.mjs','museum-extra.mjs','artwork-search.mjs','aic-111436.jpg','seed.json','print-seed.json','manifest.webmanifest','icon.svg','icon-180.png','icon-192.png','icon-512.png','sw.js')
 def encoded(v):
  v=vector_values(v);scale=max(abs(x) for x in v)/127
  return base64.b64encode(bytes(round(x/scale)%256 for x in v)).decode('ascii')
@@ -17,7 +17,7 @@ def clean_art(a):
  return a
 def dumps(x):return json.dumps(x,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf-8')
 def export_catalog(records,target):
- shards={};seen=set();extra_names={}
+ shards={};seen=set();extra_names={};search=[]
  for d in records:
   if d.get('status')!='ready' or d.get('model')!=MODEL:continue
   a=d.get('art') or {}
@@ -29,13 +29,20 @@ def export_catalog(records,target):
    key=artist_key(a)
    if key:extra_names[key]=next((c.get('name') for c in a.get('creators',[]) if c.get('name')),key)
   b=hashlib.sha256(id.encode()).hexdigest()[:2][:1]+'0'
-  shards.setdefault(b,[]).append({'art':clean_art(a),'q':q})
+  clean=clean_art(a)
+  shards.setdefault(b,[]).append({'art':clean,'q':q})
+  search.append(clean)
  if not seen:raise RuntimeError('no real, eligible embeddings; refusing empty deploy')
  target.mkdir(parents=True,exist_ok=True);out=[]
  for b,items in sorted(shards.items()):
   items.sort(key=lambda x:str(x['art']['id']));raw=dumps({'items':items});name=f'shard-{b}-{hashlib.sha256(raw).hexdigest()[:16]}.json'
   (target/name).write_bytes(raw);out.append({'file':name,'ids':[str(x['art']['id']) for x in items],'artists':sorted({artist_key(x['art']) for x in items if artist_key(x['art'])})})
- (target/'manifest.json').write_bytes(dumps({'version':1,'model':MODEL,'dimension':DIM,'count':len(seen),'shards':out,'extraArtistNames':extra_names}))
+ # Vector-free, immutable and allowlisted metadata for keyword search.
+ search.sort(key=lambda a:str(a['id']))
+ search_raw=dumps({'version':1,'items':search})
+ search_name=f'search-{hashlib.sha256(search_raw).hexdigest()[:16]}.json'
+ (target/search_name).write_bytes(search_raw)
+ (target/'manifest.json').write_bytes(dumps({'version':1,'model':MODEL,'dimension':DIM,'count':len(seen),'shards':out,'extraArtistNames':extra_names,'searchFile':search_name}))
  return len(seen)
 def public_config(cfg):
  keys=('apiKey','authDomain','projectId','appId','messagingSenderId','storageBucket','appCheckSiteKey')
@@ -58,7 +65,7 @@ def main():
   if f.is_file() and f.name in (*ASSETS,'runtime.mjs','user-config.json'):f.unlink()
   elif f.name=='catalog' and f.is_dir() and f.resolve().parent==PUBLIC.resolve():
    for p in f.iterdir():
-    if p.is_file() and (p.name=='manifest.json' or p.name.startswith('shard-')):p.unlink()
+    if p.is_file() and (p.name=='manifest.json' or (p.name.startswith('shard-') or p.name.startswith('search-'))):p.unlink()
     else:raise RuntimeError(f'unexpected catalog entry: {p.name}')
   else:raise RuntimeError(f'unexpected output entry: {f.name}')
  for f in ASSETS:shutil.copyfile(ROOT/f,PUBLIC/f)

@@ -56,13 +56,14 @@ export async function museumArtists(name,signal){
  return {data:[...entries,...(extra.status==='fulfilled'?extra.value:[])]};
 }
 export async function museumPage(skip,limit,artist,kind){
- const signal=kind.signal;kind=kind.kind||(artist?'all':'painting');
- if(!Number.isInteger(skip)||skip<0||skip>50000||!Number.isInteger(limit)||limit<1||limit>48||String(artist||'').length>160||!['painting','woodblock','all'].includes(kind))throw Error('invalid catalog request');
+ const signal=kind.signal,q=String(kind.q||'').trim();kind=kind.kind||(artist?'all':'painting');
+ if(!Number.isInteger(skip)||skip<0||skip>50000||!Number.isInteger(limit)||limit<1||limit>48||String(artist||'').length>160||q.length>120||!['painting','woodblock','all'].includes(kind))throw Error('invalid catalog request');
  async function part(type,offset,count){
   const u=new URL('artworks/',BASE);
   for(const [k,v] of Object.entries({cc0:1,has_image:1,type:type==='painting'?'Painting':'Print',skip:offset,limit:Math.max(1,count),fields:'id,title,type,share_license_status,url,images,creators,creation_date,department,technique,culture'}))u.searchParams.set(k,v);
   if(type==='woodblock'){u.searchParams.set('department','Japanese Art');u.searchParams.set('technique','woodblock');}
   if(artist)u.searchParams.set('artists',artist);
+  if(q)u.searchParams.set('q',q);
   return museumJSON(u,signal);
  }
  if(kind!=='all'){const r=await part(kind,skip,limit);return {info:r.info,arts:r.data.map(normalize).filter(Boolean)};}
