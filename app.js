@@ -1,3 +1,4 @@
+import {createPwaUpdater} from './pwa-update.mjs?v=1';
 import {shuffle,normalize,unique,artistKey,discoverEligible} from './data.mjs';
 import {attachArtworkGestures} from './gestures.mjs';
 import {makeIndex,recommendBatch,artistQuery,isUkiyoeQuery,artistMatchKey,pruneNegatives,effectiveNegatives} from './recommendation.mjs';
@@ -8,6 +9,8 @@ import {extraArtistPage,extraArtists} from './museum-extra.mjs';
 import {catalogSearchIndex,rankKeyword,searchMuseum,hasMovementKeyword} from './artwork-search.mjs?v=18';
 import {captureView,restoreScroll,artistBackLabel,animateTop} from './navigation.mjs';
 const el=id=>document.getElementById(id),feed=el('feed'),status=el('status'),more=el('more'),main=el('scroll-area'),pull=el('pull');
+const pwaUpdater=location.protocol!=='file:'?createPwaUpdater(navigator.serviceWorker):null;
+pwaUpdater?.check();
 function loadLocal(key,fallback){try{return JSON.parse(localStorage.getItem(key))??fallback;}catch{return fallback;}}
 function writeLocal(key,data){try{localStorage.setItem(key,JSON.stringify(data));}catch{}}
 let liked=loadLocal('yohaku:likes:v1',loadLocal('yohaku:saved:v1',{})),followed=loadLocal('yohaku:artists:v1',{}),tab='discover',generation=0,state=null,seed=[],previous=new Set(),artistGeneration=0,activeArtist=null;
@@ -587,7 +590,7 @@ function cancelRefresh(){
 }
 async function refreshDiscover(animate=true,force=false){
  if(refreshing||tab!=='discover'||(!force&&Date.now()-lastRefreshAt<1500))return;
- lastRefreshAt=Date.now();recordVisible();refreshing=true;const ticket=++refreshTicket;const valid=()=>ticket===refreshTicket&&tab==='discover';
+ lastRefreshAt=Date.now();recordVisible();pwaUpdater?.check();refreshing=true;const ticket=++refreshTicket;const valid=()=>ticket===refreshTicket&&tab==='discover';
  cancelFeedRetry();generation++;state?.controller.abort();if(state)state.loading=false;
  document.body.classList.add('refreshing');el('announce').textContent='새 작품을 불러오는 중';
  main.style.scrollSnapType='none';
@@ -595,6 +598,8 @@ async function refreshDiscover(animate=true,force=false){
  const delay=new Promise(resolve=>setTimeout(resolve,reduced?300:620));
  await animateTop(main,animate&&!reduced?420:0,valid);
  await delay;
+ if(!valid())return;
+ if(await pwaUpdater?.refresh(valid))return;
  if(!valid())return;
  refreshing=false;document.body.classList.remove('refreshing');main.style.scrollSnapType='';
  reset();
@@ -618,9 +623,8 @@ async function loadSeed(file){
 const seedsReady=Promise.allSettled([loadSeed('./seed.json'),loadSeed('./print-seed.json')]);
 window.addEventListener('online',()=>{if(tab==='discover'&&state){state.retryAt=0;state.failures=0;if(state.hostedSupply)for(const name of ['index','reserve','museum'])state.hostedSupply[name].retryAt=0;preloadDiscoverImages(true);loadMore();}});
 window.addEventListener('offline',()=>{cancelFeedRetry();if(tab==='discover')feedNotice('offline');});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&tab==='discover'&&state){preloadDiscoverImages();if(closeToTail())loadMore();}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){pwaUpdater?.check();if(tab==='discover'&&state){preloadDiscoverImages();if(closeToTail())loadMore();}}});
 el('account-button').addEventListener('click',()=>{renderAccount();el('account-dialog').showModal();});el('account-close').addEventListener('click',()=>el('account-dialog').close());el('account-action').addEventListener('click',async()=>{if(!account)return;try{if(['signed-in','error'].includes(accountPhase))await account.signOut();else await account.signIn();el('account-dialog').close();}catch(e){accountError();}});
 accountSession({onState:accountState,onData:applyAccountData,guestData:()=>({likes:guestLikes,follows:guestFollows,less:guestLess}),onError:accountError}).then(a=>{account=a;renderAccount();}).catch(()=>accountState({phase:'unconfigured',displayName:''}));
-await Promise.race([Promise.allSettled([initialAccountSettled,seedsReady]),new Promise(resolve=>setTimeout(resolve,2500))]);reset();
-queueRecentLikes();
-if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
+await Promise.race([Promise.allSettled([initialAccountSettled,seedsReady]),new Promise(resolve=>setTimeout(resolve,2500))]);
+if(!(await pwaUpdater?.activateReady(()=>tab==='discover'&&!state&&!document.querySelector('dialog[open]')))){reset();queueRecentLikes();}

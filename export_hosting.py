@@ -4,7 +4,7 @@ from firestore_common import MODEL,DIM,COLLECTION,db_client,vector_values,artist
 from catalog_policy import eligible,compact,discover_allowed
 ROOT=Path(__file__).resolve().parent
 PUBLIC=ROOT/'hosting-public'
-ASSETS=('index.html','styles.css','app.js','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','view-history.mjs','hosting-catalog.mjs','museum-extra.mjs','artwork-search.mjs','aic-111436.jpg','seed.json','print-seed.json','manifest.webmanifest','icon.svg','icon-180.png','icon-192.png','icon-512.png','sw.js')
+ASSETS=('index.html','styles.css','app.js','pwa-update.mjs','data.mjs','gestures.mjs','recommendation.mjs','account.mjs','navigation.mjs','view-history.mjs','hosting-catalog.mjs','museum-extra.mjs','artwork-search.mjs','aic-111436.jpg','seed.json','print-seed.json','manifest.webmanifest','icon.svg','icon-180.png','icon-192.png','icon-512.png','sw.js')
 def encoded(v):
  v=vector_values(v);scale=max(abs(x) for x in v)/127
  return base64.b64encode(bytes(round(x/scale)%256 for x in v)).decode('ascii')
