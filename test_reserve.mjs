@@ -27,18 +27,46 @@ test('reserve fetches only same-host manifest and one eligible shard',async()=>{
  finally{globalThis.fetch=original;}
 });
 const source=readFileSync(new URL('./app.js',import.meta.url),'utf8');
-const block=source.slice(source.indexOf('async function loadMore(){'),source.indexOf('async function refreshIndex('));
-test('unseen reserve fills a depleted feed before stalled embedding index, without museum requests',async()=>{
- let releaseIndex,releaseReserve,remote=0,rendered=0;
- const s={pool:[],seen:new Set(),offsets:[{}],controller:new AbortController(),loading:false,cloud:true,indexStarted:true,shown:[]};
- const env={state:s,generation:1,tab:'discover',refreshing:false,restoringView:false,HOSTED:true,BATCH:6,navigator:{onLine:true},more:{},cancelFeedRetry(){},feedNotice(){},scheduleFeedRetry(){},closeToTail:()=>false,availablePool:s=>s.pool.length,currentViews:()=>new Map(),excluded:()=>new Set(),discoverEligible:()=>true,remember:a=>a,unique:(a,seen)=>a.filter(x=>!seen.has(x.id)&&(seen.add(x.id),true)),shuffle:a=>a,
+const block=source.slice(source.indexOf('const FEED_RESERVE_TARGET='),source.indexOf('async function refreshIndex('));
+const tick=()=>new Promise(r=>setImmediate(r));
+function supplyHarness({initial=0,near=true}={}){
+ let rendered=0,remote=0,indexRequests=0,reserveRequests=0;
+ const index=[],reserve=[],museum=[],timers=[];
+ const s={pool:Array.from({length:initial},(_,i)=>({id:String(i+1)})),seen:new Set(),offsets:[{skip:0},{skip:24}],controller:new AbortController(),loading:false,cloud:true,indexStarted:true,shown:[]};
+ const env={state:s,generation:1,tab:'discover',refreshing:false,restoringView:false,HOSTED:true,BATCH:6,navigator:{onLine:true},more:{},cancelFeedRetry(){},feedNotice(){},scheduleFeedRetry(s,ms){timers.push(ms);},closeToTail:()=>near,availablePool:s=>s.pool.length,currentViews:()=>new Map(),excluded:()=>new Set(),discoverEligible:()=>true,remember:a=>a,unique:(a,seen)=>a.filter(x=>!seen.has(x.id)&&(seen.add(x.id),true)),shuffle:a=>a,
  appendDiscover(s,n=6){const out=s.pool.splice(0,n);rendered+=out.length;return out.length;},
- refreshIndex:()=>new Promise(r=>releaseIndex=r),reserveCandidates:()=>new Promise(r=>releaseReserve=r),requestPage:async()=>{remote++;throw Error('slow museum');},Date,clearTimeout,setTimeout};
+ refreshIndex:()=>{indexRequests++;return new Promise(r=>index.push(r));},reserveCandidates:()=>{reserveRequests++;return new Promise(r=>reserve.push(r));},requestPage:()=>{remote++;return new Promise(r=>museum.push(r));},Date,clearTimeout,setTimeout};
  const c=vm.createContext(env);vm.runInContext(block+';globalThis.run=loadMore;',c);
- const pending=c.run();releaseReserve({arts:Array.from({length:10},(_,i)=>({id:String(i)})),exhausted:false});
- await new Promise(r=>setImmediate(r));assert.equal(rendered,6);assert.equal(remote,0);releaseIndex(true);await pending;assert.equal(remote,0);assert.equal(s.pool.length,4);
+ return {s,c,index,reserve,museum,timers,stats:()=>({rendered,remote,indexRequests,reserveRequests}),run:()=>c.run(),setNear:x=>near=x};
+}
+test('ready reserve keeps rendering while embedding refresh is still pending',async()=>{
+ const h=supplyHarness();await h.run();await tick();
+ assert.equal(h.stats().indexRequests,1);assert.equal(h.stats().reserveRequests,1);
+ h.reserve[0]({arts:Array.from({length:30},(_,i)=>({id:String(i+1)})),exhausted:false});
+ await tick();assert.equal(h.stats().rendered,6);assert.equal(h.s.pool.length,24);
+ await h.run();await tick();assert.equal(h.stats().rendered,12);
+ assert.equal(h.stats().remote,0);assert.equal(h.stats().indexRequests,1);assert.equal(h.stats().reserveRequests,2);
+ assert.equal(h.s.loading,true); // Background refresh must not block foreground supply.
+ h.setNear(false);h.index[0](true);h.reserve[1]({arts:[],exhausted:true});await tick();
 });
-
+test('static reserve ranks shards by usable works when history is nearly full',()=>{
+ const tiny={file:'reserve-1111111111111111.json',ids:['1']},rich={file:'reserve-2222222222222222.json',ids:Array.from({length:30},(_,i)=>String(i+2))};
+ assert.equal(chooseReserveShard({shards:[tiny,rich]},new Set(),()=>.99).file,rich.file);
+ const excluded=new Set(rich.ids.slice(0,27));assert.equal(chooseReserveShard({shards:[tiny,rich]},excluded,()=>.99).file,rich.file);
+});
+test('museum fallback only starts after both static suppliers are exhausted; publishes first page independently',async()=>{
+ const h=supplyHarness();await h.run();await tick();
+ h.s.indexDone=true;h.index[0](true);await tick();assert.equal(h.stats().remote,0);
+ h.reserve[0]({arts:[],exhausted:true});await tick();assert.equal(h.stats().remote,2);
+ h.museum[0]({info:{total:100},arts:Array.from({length:24},(_,i)=>({id:String(i+1)}))});await tick();
+ assert.equal(h.stats().rendered,6);await h.run();assert.equal(h.stats().rendered,12);assert.equal(h.stats().remote,2);
+ h.setNear(false);h.museum[1]({info:{total:100},arts:[]});await tick();
+});
+test('stale generation never renders a late reserve result',async()=>{
+ const h=supplyHarness();await h.run();await tick();h.s.controller.abort();h.c.generation++;
+ h.reserve[0]({arts:[{id:'1'}],exhausted:false});h.index[0](true);await tick();
+ assert.equal(h.stats().rendered,0);assert.equal(h.s.pool.length,0);assert.equal(h.stats().remote,0);
+});
 test('bulk creator descriptions retain real artist names and genuinely unknown records',()=>{
  const arts=files.flatMap(s=>JSON.parse(readFileSync(new URL('./reserve/'+s.file,import.meta.url))).data.map(normalize));
  assert.equal(arts.filter(a=>a.artist!=='Unknown artist').length,2157);

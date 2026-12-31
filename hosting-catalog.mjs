@@ -104,24 +104,28 @@ export async function hostedCandidates(likes,artists,signal,options={}){
  for(const r of all)if(r.status==='fulfilled'&&Array.isArray(r.value.items))for(const item of r.value.items){
   try{if(normalize(item.art))items.push({art:item.art,vector:decodeVector(item.q)});}catch{}
  }
- return {version:1,dimension:DIM,model:MODEL,items,partialFailure:failures.length>0};
+ const exhausted=!m.shards.some(s=>(s.discoverIds??s.ids??[]).some(id=>!options.excluded?.has(String(id))));
+ return {version:1,dimension:DIM,model:MODEL,items,partialFailure:failures.length>0,exhausted};
 }
 export {HOSTED};
 
 // Compact CC0 metadata reserve, served from the same host as the app. It is
 // independent of live museum APIs and only queried when the feed pool is low.
 let reserveManifest,reserveCache=new Map();
-export function chooseReserveShard(m,excluded,random=Math.random){
+export function chooseReserveShard(m,excluded,random=Math.random,target=24){
  const valid=(m.shards||[]).filter(s=>/^reserve-[0-9a-f]{16}\.json$/.test(s.file)&&Array.isArray(s.ids));
- return shuffle(valid.filter(s=>s.ids.some(id=>!excluded.has(String(id)))),random)[0]||null;
+ const ranked=shuffle(valid.map(s=>({s,count:s.ids.filter(id=>!excluded.has(String(id))).length})).filter(x=>x.count>0),random);
+ // Prefer shards that can actually replenish the requested reserve. If none
+ // has enough survivors, take the richest remaining shard rather than a random 1-item page.
+ return (ranked.find(x=>x.count>=target)||ranked.sort((a,b)=>b.count-a.count)[0])?.s||null;
 }
-export async function reserveCandidates(excluded,signal){
+export async function reserveCandidates(excluded,signal,target=24){
  if(!reserveManifest){
   const m=await json('./reserve/manifest.json',signal);
   if(m.version!==1||!Array.isArray(m.shards))throw Error('invalid reserve catalog');
   reserveManifest=m;
  }
- const shard=chooseReserveShard(reserveManifest,excluded);
+ const shard=chooseReserveShard(reserveManifest,excluded,Math.random,target);
  if(!shard)return {arts:[],exhausted:true};
  let page=reserveCache.get(shard.file);
  if(!page){page=await json('./reserve/'+shard.file,signal);if(!Array.isArray(page.data))throw Error('invalid reserve page');reserveCache.set(shard.file,page);}

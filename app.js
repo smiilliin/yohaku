@@ -326,7 +326,7 @@ function restoreArtistOrigin(){
  const saved=artistReturn;artistReturn=null;artistGeneration++;activeArtist=null;searchController?.abort();clearTimeout(searchTimer);
  if(!saved){setTab('artists');return;}
  const interrupted=Boolean(saved.state?.loading);restoringView=true;selectTab(saved.tab);
- if(saved.tab==='discover'&&saved.state){generation++;state=saved.state;state.controller=new AbortController();state.loading=false;}
+ if(saved.tab==='discover'&&saved.state){generation++;state=saved.state;state.controller=new AbortController();state.loading=false;state.hostedSupply=null;}
  feed.replaceChildren(...saved.nodes);status.textContent=saved.status;more.hidden=saved.moreHidden;
  if(saved.tab==='discover'){clearFeedNotice();feedNotice('loading');more.hidden=true;}
  if(saved.tab==='artists'&&searchMode==='artist'&&!searchQuery)renderArtists();
@@ -388,7 +388,95 @@ function appendDiscover(s,count=BATCH){
  if(atWaitingPage){main.scrollTop=oldTop;main.style.scrollSnapType=snap;}
  preloadDiscoverImages();scheduleView();return batch.length;
 }
+// Hosting has two independent static suppliers. Never hold the card-rendering
+// path behind network I/O; ready metadata is available even when an index
+// request is slow. Keep a small reserve beyond the rendered scroll runway.
+const FEED_RESERVE_TARGET=24;
+function loadHostedMore(render=true){
+ if(refreshing||restoringView||tab!=='discover'||!state)return;
+ const s=state,g=generation,controller=s.controller;
+ const valid=()=>g===generation&&tab==='discover'&&state===s&&s.controller===controller&&!controller.signal.aborted;
+ if(!valid())return;
+ if(!s.hostedSupply||s.hostedSupply.controller!==controller)
+  s.hostedSupply={controller,index:{},reserve:{},museum:{}};
+ const jobs=s.hostedSupply;
+ cancelFeedRetry();more.hidden=true;
+ const ready=()=>availablePool(s);
+ const now=()=>Date.now();
+ const busy=()=>['index','reserve','museum'].some(name=>jobs[name].pending);
+ const refresh=()=>{if(valid()){s.loading=busy();loadHostedMore(closeToTail());}};
+ function launch(name,work){
+  const job=jobs[name];
+  if(job.pending||now()<(job.retryAt||0))return;
+  job.pending=true;s.loading=true;
+  Promise.resolve().then(work).then(ok=>{
+   if(!valid())return;
+   job.failures=ok?0:(job.failures||0)+1;
+   job.retryAt=ok?0:now()+Math.min(60000,3000*2**Math.min(5,job.failures-1));
+  }).catch(()=>{
+   if(valid()){job.failures=(job.failures||0)+1;job.retryAt=now()+Math.min(60000,3000*2**Math.min(5,job.failures-1));}
+  }).finally(()=>{job.pending=false;refresh();});
+ }
+ // Render the next page synchronously, even while any supplier is in flight.
+ const added=render?appendDiscover(s):0;
+ if(!navigator.onLine){feedNotice('offline');return;}
+ if(s.preferencesDirty){s.indexDone=false;if(!jobs.index.pending)jobs.index.retryAt=0;}
+ if(!s.indexDone&&(!s.indexStarted||ready()<FEED_RESERVE_TARGET||s.preferencesDirty)){
+  if(!jobs.index.pending&&now()>=(jobs.index.retryAt||0)){
+   s.preferencesDirty=false;
+   launch('index',async()=>{
+    if(!valid())return false;
+    const ok=await refreshIndex(g);
+    if(valid()&&ok)s.indexStarted=true;
+    return ok;
+   });
+  }
+ }
+ if(!s.reserveDone&&ready()<FEED_RESERVE_TARGET){
+  launch('reserve',async()=>{
+   if(!valid())return false;
+   const ids=new Set([...s.seen,...currentViews().keys(),...excluded()]);
+   const result=await reserveCandidates(ids,controller.signal,FEED_RESERVE_TARGET);
+   if(!valid())return false;
+   s.reserveDone=result.exhausted;
+   const eligible=result.arts.filter(discoverEligible);
+   for(const a of result.arts)if(!discoverEligible(a))s.seen.add(a.id);
+   s.pool.push(...unique(shuffle(remember(eligible)),s.seen));
+   return true;
+  });
+ }
+ // Live museum requests are a last resort. Wait for static suppliers to
+ // either exhaust their candidates or fail; a slow museum may never hold
+ // already available metadata hostage.
+ const staticUnavailable=(name,done)=>done||(!jobs[name].pending&&now()<(jobs[name].retryAt||0));
+ if(ready()<FEED_RESERVE_TARGET&&s.offsets.length&&staticUnavailable('index',s.indexDone)&&staticUnavailable('reserve',s.reserveDone)){
+  launch('museum',async()=>{
+   if(!valid())return false;
+   const pages=s.offsets.splice(0,2);
+   const results=await Promise.allSettled(pages.map(async page=>{
+    try{
+     const j=await requestPage(page.skip,controller.signal,undefined,page.kind);
+     if(!valid())return;
+     if(page.kind==='woodblock')printTotal=Number(j.info?.total)||printTotal;else total=Number(j.info?.total)||total;
+     s.pool.push(...unique(shuffle(remember(j.arts).filter(discoverEligible)),s.seen));
+     // Publish each successful page without waiting for the other page.
+     loadHostedMore(closeToTail());
+    }catch(e){s.offsets.push(page);throw e;}
+   }));
+   return results.some(r=>r.status==='fulfilled');
+  });
+ }
+ const pending=ready()>0||busy()||!s.indexDone||!s.reserveDone||s.offsets.length>0;
+ if(!pending){feedNotice('end');return;}
+ const retryTimes=['index','reserve','museum'].map(name=>jobs[name].retryAt||0).filter(t=>t>now());
+ feedNotice(!added&&!ready()&&!busy()&&retryTimes.length?'retry':'loading');
+ if(closeToTail()){
+  if(ready())scheduleFeedRetry(s,added?150:100);
+  else if(!busy()&&retryTimes.length)scheduleFeedRetry(s,Math.min(...retryTimes)-now());
+ }
+}
 async function loadMore(){
+ if(HOSTED){loadHostedMore();return;}
  if(refreshing||restoringView||tab!=='discover'||!state||state.loading)return;
  const s=state,g=generation;
  const valid=()=>g===generation&&tab==='discover'&&state===s&&!s.controller.signal.aborted;
@@ -482,6 +570,7 @@ async function refreshIndex(expected){
    const knownIds=new Set([...s.seen,...currentViews().keys(),...excluded()]);
    const payload=await hostedCandidates(anchors,artists,s.controller.signal,{negative:negativeIds,excluded:knownIds});
    next=makeIndex(payload);s.cloud=true;ok=!payload.partialFailure;
+   if(expected===generation&&tab==='discover'&&state===s)s.indexDone=Boolean(payload.exhausted&&!payload.partialFailure);
   }else{const r=await fetch(u,{cache:'no-store',signal:AbortSignal.any([s.controller.signal,AbortSignal.timeout(5000)])});if(r.ok){next=makeIndex(await r.json());s.cloud=Boolean(next);ok=true;}else if(r.status===404){s.cloud=false;ok=true;}}
  }catch{}
  if(!next&&!HOSTED&&!recommendation){try{const r=await fetch('./embeddings.json',{cache:'no-store',signal:AbortSignal.any([s.controller.signal,AbortSignal.timeout(5000)])});if(r.ok){next=makeIndex(await r.json());ok=true;}}catch{}}
@@ -523,11 +612,11 @@ el('detail').addEventListener('close',scheduleView);el('account-dialog').addEven
 clearFeedNotice();feedNotice('loading');
 async function loadSeed(file){
  try{const r=await fetch(file,{signal:AbortSignal.timeout(7000)});if(!r.ok)return;const j=await r.json();const arts=remember(unique(j.data.map(normalize).filter(Boolean)));seed=unique([...seed,...arts]);if(file.includes('print-'))printTotal=Number(j.info?.total)||printTotal;else total=Number(j.info?.total)||total;
- if(state&&tab==='discover'){state.pool.push(...unique(shuffle(arts.filter(discoverEligible)),state.seen));if(!state.loading&&closeToTail())loadMore();}
+ if(state&&tab==='discover'){state.pool.push(...unique(shuffle(arts.filter(discoverEligible)),state.seen));if((HOSTED||!state.loading)&&closeToTail())loadMore();}
  }catch{}
 }
 const seedsReady=Promise.allSettled([loadSeed('./seed.json'),loadSeed('./print-seed.json')]);
-window.addEventListener('online',()=>{if(tab==='discover'&&state){state.retryAt=0;state.failures=0;preloadDiscoverImages(true);loadMore();}});
+window.addEventListener('online',()=>{if(tab==='discover'&&state){state.retryAt=0;state.failures=0;if(state.hostedSupply)for(const name of ['index','reserve','museum'])state.hostedSupply[name].retryAt=0;preloadDiscoverImages(true);loadMore();}});
 window.addEventListener('offline',()=>{cancelFeedRetry();if(tab==='discover')feedNotice('offline');});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&tab==='discover'&&state){preloadDiscoverImages();if(closeToTail())loadMore();}});
 el('account-button').addEventListener('click',()=>{renderAccount();el('account-dialog').showModal();});el('account-close').addEventListener('click',()=>el('account-dialog').close());el('account-action').addEventListener('click',async()=>{if(!account)return;try{if(['signed-in','error'].includes(accountPhase))await account.signOut();else await account.signIn();el('account-dialog').close();}catch(e){accountError();}});
